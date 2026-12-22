@@ -1,0 +1,35 @@
+cff-version: 1.2.0
+message: "If you use this code or data, please cite the paper."
+title: "Orthogonal quantum Szegő diagonalization (OQSD): code and data"
+type: software
+license: BSD-3-Clause
+repository-code: "https://github.com/DrAlex26/orthogonal-quantum-szego-diagonalization"
+authors:
+  - family-names: Perrin
+    given-names: Alexandre
+    affiliation: "Université de Bordeaux, CNRS, LOMA, UMR 5798"
+  - family-names: Messud
+    given-names: Jérémie
+    affiliation: TotalEnergies
+  - family-names: Burdin
+    given-names: Sébastien
+    affiliation: "Université de Bordeaux, CNRS, LOMA, UMR 5798"
+  - family-names: Saubanère
+    given-names: Matthieu
+    affiliation: "Université de Bordeaux, CNRS, LOMA, UMR 5798"
+preferred-citation:
+  type: article
+  title: "Orthogonal quantum Krylov diagonalization with time evolution and its relation to quantum phase estimation"
+  journal: "arXiv:2612.37649 [quant-ph]"
+  year: 2026
+  month: 12
+  url: "https://arxiv.org/abs/2612.37649"
+  authors:
+    - family-names: Perrin
+      given-names: Alexandre
+    - family-names: Messud
+      given-names: Jérémie
+    - family-names: Burdin
+      given-names: Sébastien
+    - family-names: Saubanère
+      given-names: Matthieu

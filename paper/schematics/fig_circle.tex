@@ -1,0 +1,26 @@
+\documentclass[border=2pt]{standalone}
+\usepackage{tikz,amsmath,amssymb}
+\usetikzlibrary{arrows.meta}
+\begin{document}
+% Natural width close to one PRA column (8.6 cm), so that the labels keep their size when included at \columnwidth.
+\begin{tikzpicture}[font=\small,>=Stealth]
+\newcommand{\circlepic}[4]{% xshift, half-angle, title, x of the empty-arc label
+\begin{scope}[xshift=#1]
+  \draw[gray!60] (-1.75,0)--(1.75,0); \draw[gray!60] (0,-1.75)--(0,1.75);
+  \draw[gray!70, dashed, line width=0.7pt] (0,0) circle (1.5);
+  \draw[line width=2.4pt, blue!65!black] ({1.5*cos(#2)},{1.5*sin(#2)}) arc (#2:-#2:1.5);
+  \fill[red!75!black] ({1.5*cos(#2)},{1.5*sin(#2)}) circle (2.4pt);
+  \fill[black] ({1.5*cos(#2)},{-1.5*sin(#2)}) circle (2.0pt);
+  \node[red!75!black, anchor=south] at ({1.78*cos(#2)},{1.62*sin(#2)}) {$E_0$};
+  \node[anchor=north] at ({1.78*cos(#2)},{-1.62*sin(#2)}) {$E_{\max}$};
+  \node[gray!40!black, fill=white, inner sep=1pt] at (#4,0.27) {empty arc};
+  \node[blue!65!black, fill=white, inner sep=1pt] at (0.62,-0.30) {spectrum};
+  \node[align=center] at (0,2.35) {#3};
+\end{scope}}
+\circlepic{0cm}{63}{$\eta=0.35$\\long empty arc}{-0.60}
+\circlepic{4.35cm}{162}{$\eta=0.9$\\short empty arc}{-0.62}
+\draw[->, gray!30!black] (0.55,0) arc (0:63:0.55);
+\node[gray!20!black] at (0.90,0.52) {$\eta\pi$};
+\node[align=center] at (2.175,-2.55) {$x\in[-1,1]$ of $\widetilde H$ $\;\longmapsto\;$ $z=e^{-i\tau x}$, \ $\tau=\eta\pi$};
+\end{tikzpicture}
+\end{document}

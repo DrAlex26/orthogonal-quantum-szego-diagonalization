@@ -1,0 +1,1885 @@
+\documentclass[aps,pra,reprint,amsmath,amssymb,superscriptaddress]{revtex4-2}
+
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{mathtools}
+\usepackage{braket}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage[normalem]{ulem}
+
+\usepackage{hyperref}
+\hypersetup{colorlinks=true,linkcolor=blue,citecolor=blue,urlcolor=blue}
+
+% Algorithm box (the float package conflicts with revtex4-2: a figure float is used instead)
+\newcounter{algocount}
+\newenvironment{algobox}[1]{\begin{figure}[!htbp]\refstepcounter{algocount}%
+  \hrule height 0.8pt\vspace{3pt}\noindent\parbox{\columnwidth}{\centering\textbf{Algorithm~\thealgocount:}\\ #1}\par
+  \vspace{3pt}\hrule\vspace{2pt}}{\par\vspace{3pt}\hrule height 0.8pt\end{figure}}
+
+\begin{document}
+
+\title{Orthogonal quantum Krylov diagonalization with time evolution and
+its relation to quantum phase estimation}
+
+\author{Alexandre Perrin}
+\email{alexandre.perrin.1@u-bordeaux.fr}
+\affiliation{Universit\'e de Bordeaux, CNRS, LOMA, UMR 5798, F-33400 Talence, France}
+\author{J\'er\'emie Messud}
+\affiliation{TotalEnergies, 2 place Jean Millier, 92078 Paris La D\'efense Cedex, France}
+\author{S\'ebastien Burdin}
+\affiliation{Universit\'e de Bordeaux, CNRS, LOMA, UMR 5798, F-33400 Talence, France}
+\author{Matthieu Sauban\`ere}
+\email{matthieu.saubanere@cnrs.fr}
+\affiliation{Universit\'e de Bordeaux, CNRS, LOMA, UMR 5798, F-33400 Talence, France}
+
+
+\begin{abstract}
+Quantum Krylov diagonalization (QKD) is a candidate for ground-state
+energy estimation on early fault-tolerant quantum computers, but suffers
+from an ill-conditioned generalized eigenvalue problem. Orthogonal QKD
+(OQKD) overcomes this challenge by preparing orthonormal Lanczos vectors, at the price of
+a block encoding of the Hamiltonian $H$. In this paper we propose an
+implementation of OQKD in which the only quantum operation is the unitary propagator $U=e^{-i\tau H}$. Applied to $U$ instead of $H$, the Lanczos construction is driven by
+the Szeg\H{o} recursion for orthogonal polynomials on the unit circle,
+with one complex expectation value per iteration. We call this approach
+orthogonal quantum Szeg\H{o} diagonalization (OQSD).
+Interestingly, we show that
+quantum phase estimation (QPE)
+can be related to an OQSD
+recursion evaluated as if the time-evolved
+states were orthonormal, and that its outcome probabilities depend on
+the same spectral moments as the Szeg\H{o} recursion.
+Practically, we show that a few iterations of OQSD can prepare a QPE initial state that reduces the total time of QPE by a factor
+of ten to a few hundred on a 14-site Hubbard chain and a $4\times6$
+$J_1$-$J_2$ model, without prior knowledge of the ground-state energy.
+OQSD and real-time QKD, which use the same propagator, are
+complementary: OQSD needs no threshold on small overlap-matrix eigenvalues and converges with shallower circuits, down to
+ground-state weights of $10^{-20}$, with a number of shots that can approach the $w_0^{-1}$ scaling of QPE, whereas real-time QKD needs fewer
+shots when the circuit depth is not limited.
+\end{abstract}
+
+\maketitle
+
+%=====================================================================
+\section{Introduction}
+\label{sec:intro}
+%=====================================================================
+
+Ground-state energy estimation of fermionic systems is a central target of quantum
+computing. Quantum phase estimation (QPE)~\cite{Kitaev1995,Cleve1998}
+and its early fault-tolerant, statistical
+variants~\cite{Somma2019,OBrien2019,Lin2022,Wan2022,Ding2023,Ni2023,Ding2024}
+extract eigenphases from controlled time evolution, but their cost grows
+as an inverse power of the weight $w_0=|\braket{E_0|\Phi_0}|^2$, where $\ket{E_0}$ is the (exact)
+ground state and $\ket{\Phi_0}$ the QPE initial state.
+Of the order of $w_0^{-1}$ repetitions of standard QPE
+are required to sample the ground-state eigencomponent,
+while reliably identifying its eigenphase also depends
+on the finite-resolution QPE probability distribution~\cite{MessudSennane2026}.
+Statistical phase estimation methods typically exhibit
+a sampling cost scaling as $w_0^{-2}$ in the considered
+regimes~\cite{Oumarou2026}.
+However, this weight tends to decrease exponentially with
+system size for initial states $\ket{\Phi_0}$ obtainable in polynomial classical time (orthogonality
+catastrophe~\cite{Anderson1967,Tubman2018,Lee2023,Louvet2026}), which
+questions the scalability of QPE-based approaches toward realistic
+systems. The cost of QPE can be reduced by raising this weight, called the filtered QPE approach,
+for instance using a polynomial filter of the Hamiltonian applied to
+$\ket{\Phi_0}$~\cite{Lin2020,Lin2020b,Dong2022,Lee2026}, or by amplitude
+amplification~\cite{Brassard2002}, at the price of deeper circuits.
+Another option would be to use a filter related to Krylov methods: the Ritz vector of the
+ground state is a polynomial of the Hamiltonian applied to
+$\ket{\Phi_0}$, which can be prepared on a quantum processor by quantum
+signal processing~\cite{Oumarou2025,OQKD2026,Park2026} and used as the
+initial state of QPE~\cite{Lee2026,OQKD2026}. In filtered QPE, Krylov
+filters built from moments of the Hamiltonian or the propagator
+reduce the total runtime of QPE by more than two orders of magnitude on
+Fermi-Hubbard models~\cite{Lee2026}, which is promising.
+
+Krylov methods are also used on their own, as quantum subspace
+methods~\cite{Motta2024}.
+They converge exponentially with the Krylov subspace
+dimension, with a rate that depends on the spectral gap, and only require repeated applications
+of a fixed operator to a reference state~\cite{Lanczos1950,Saad2011},
+and they have been recently demonstrated on large quantum
+processors~\cite{Yoshioka2025,Cobos2026,Mirzakhani2026}. Most quantum Krylov algorithms
+build a non-orthogonal basis, measure on a quantum processor overlaps and Hamiltonian
+matrix elements in that basis, and then solve classically a generalized eigenvalue problem~\cite{Parrish2019,Stair2020,Cortes2022,Klymko2022,Shen2023}.
+The basis can be made of imaginary-time or filtered
+states~\cite{Motta2020,Seki2021,Cohn2021,Zhang2024}, Chebyshev
+states~\cite{Kirby2023}, states built from Hermitian functions of the propagator~\cite{Asthana2025}, or, most often, time-evolved states
+$\ket{\Phi_k}=e^{-ik\Delta t H}\ket{\Phi_0}$, with $\Delta t$ a time step. We call the latter real-time quantum Krylov
+diagonalization (real-time QKD). In all cases the condition number of the overlap matrix, which measures the
+non-orthogonality of the Krylov vectors $\ket{\Phi_k}$, grows exponentially
+with the size of the basis. Its smallest eigenvalues then fall
+below the statistical noise on the measured matrix elements, which the
+generalized eigenvalue problem amplifies. This noise must be controlled
+by regularization, typically by discarding the eigenvalues of the
+overlap matrix below a threshold
+$\delta$~\cite{Epperly2022,Kirby2024,Lee2024,Cobos2026,Jain2026}, or by a variational regularization of the Krylov basis~\cite{Perrin2026}, in the spirit of the variational subspace construction of
+Ref.~\cite{Akande2025}. However, thresholding
+limits the attainable accuracy and increases the number of iterations
+and of measurements needed. It also makes the method sensitive to $w_0$:
+in the available error bounds, the weight must exceed a multiple of the
+threshold, and the noise contribution to the energy error grows as an
+inverse power of $w_0$, for instance as $w_0^{-1}$~\cite{Epperly2022,Kirby2024}. The noise must then decrease at least in
+proportion to $w_0$, and the number of samples grows at least as
+$w_0^{-2}$, as for statistical QPE~\cite{Oumarou2026}. Real-time QKD
+can avoid controlled evolutions and halve the evolution time for
+Hamiltonians with a time-reversal symmetry, but the threshold
+remains~\cite{Mariella2026,Cobos2026}.
+
+In orthogonal quantum Krylov diagonalization (OQKD)~\cite{OQKD2026}, the Lanczos vectors are prepared
+directly on a quantum processor, based on polynomials of the Hamiltonian implemented using generalized quantum signal processing (GQSP)~\cite{Low2019,Gilyen2019,Martyn2021,Motlagh2024} on a block encoding of $H$. Only Hamiltonian expectation values are measured (the overlap matrix being the identity because the vectors are orthonormal), and the classical computer updates the coefficients of the three-term Lanczos recursion. The price is a post-selection whose success
+probability decreases with the number of iterations, a cost that is rarely counted for block-encoding methods~\cite{Ladhari2026}. A block encoding
+is, however, not the building block on which early fault-tolerant
+algorithms usually rely: they are formulated in terms of time evolution,
+controlled or not~\cite{Lin2022,Dong2022,Ding2023}, as exemplified by
+the hardware demonstrations of real-time
+QKD~\cite{Yoshioka2025,Cobos2026}. A block encoding requires additional
+ancilla qubits and multi-controlled operations, whereas a propagator
+can be implemented by product formulas with at most one control
+qubit~\cite{Dong2022,Childs2021}.
+
+In this work we propose an OQKD-inspired implementation more suited to early fault-tolerant quantum computers, in which the propagator
+$U=e^{-i\tau\widetilde H}$ of the rescaled Hamiltonian $\widetilde H$ is the only quantum operation applied to the
+system. The
+construction follows the Lanczos recursion of the unitary operator
+itself, given by the Szeg\H{o} recursion for orthogonal polynomials on
+the unit circle~\cite{Szego1939,Simon2005,Gragg1993}. We call the
+resulting method orthogonal quantum Szeg\H{o} diagonalization (OQSD).
+The same recursion has recently been used in a moment-based setting,
+quantum Szeg\H{o} quadrature~\cite{Kirby2025}, where the Krylov matrices
+are built from measured moments $\braket{\Phi_0|U^k|\Phi_0}$ and the
+overlap matrix is regularized classically. In that work, the preparation of
+orthonormal vectors on a quantum processor was discarded as requiring
+complex circuits~\cite{Zhang2021}. In OQSD, the two-term Szeg\H{o}
+recursion reduces this preparation to a single GQSP polynomial of degree
+$n$ per Krylov vector. A related moment-based Arnoldi method on the
+propagator was proposed for Green's functions~\cite{Nelson2026}. There,
+the propagator avoids the growth of the block-encoding subnormalization
+with the iteration depth, and a formulation in orthogonal polynomials
+preserves the Hessenberg structure of the projected matrix in finite
+precision.
+
+Our main results are the following.
+First, we formally link OQSD with QPE, showing that
+QPE can be related to
+OQSD evaluated as if the time-evolved states were
+orthonormal, i.e.\ with all recursion coefficients set to zero, and that
+the QPE outcome probabilities depend on the same spectral moments as
+the Szeg\H{o} recursion.
+Second, OQSD provides the Ritz vector without needing a threshold on small overlap-matrix eigenvalues and with the
+propagator only. Used as the initial state of QPE, it reduces the total
+time of QPE by a factor of about ten to a few hundred on a Hubbard chain
+and on a frustrated $J_1$-$J_2$ model, without prior knowledge of the
+ground-state energy or of the gap, comparable to the gains reported with
+Krylov filters built from moments~\cite{Lee2026}. Third, OQSD and real-time QKD, which use the same propagator, are
+complementary. OQSD needs no threshold on small overlap-matrix eigenvalues and converges with shallower
+circuits, down to ground-state weights of $10^{-20}$, whereas real-time
+QKD, which pays only for the well-conditioned directions of the Krylov
+basis, needs fewer shots when the circuit depth is not limited.
+
+The paper is organized as follows. Section~\ref{sec:setting} presents
+OQSD: the replacement of the block encoding by the propagator, the
+Szeg\H{o} recursion, the measurements, and the resulting number of
+shots. Section~\ref{sec:qpe} establishes the relation with QPE, and
+Sec.~\ref{sec:prep} the preparation of the initial state of QPE with
+Krylov methods. Section~\ref{sec:numerics} compares OQSD with OQKD and
+real-time QKD on two benchmarks, and Sec.~\ref{sec:discussion}
+discusses when OQSD is preferable and concludes.
+
+%=====================================================================
+\section{Orthogonal quantum Szeg\H{o} diagonalization}
+\label{sec:setting}
+%=====================================================================
+
+\paragraph*{From OQKD to the propagator.}
+We consider the rescaled Hamiltonian $\widetilde H=(H-c)/\Omega$, where
+$c$ is the center and $\Omega$ the half-width of a window containing the
+spectrum. In OQKD~\cite{OQKD2026}, the Lanczos vectors
+$\ket{q_n}=P_n(\widetilde H)\ket{\Phi_0}$ are orthonormal, and their
+polynomials obey the three-term recursion
+%
+\begin{equation}
+    \beta_{n+1}P_{n+1}(x)=(x-\alpha_n)P_n(x)-\beta_nP_{n-1}(x),
+    \label{eq:three_term}
+\end{equation}
+%
+with $\alpha_n=\braket{\widetilde H}_n$,
+$\beta_{n+1}^2=\braket{\widetilde H^2}_n-\alpha_n^2-\beta_n^2$, and
+$\braket{O}_n=\braket{q_n|O|q_n}$. Each $\ket{q_n}$ is prepared using
+GQSP~\cite{Motlagh2024} on the
+qubitized walk operator related to $\widetilde H$~\cite{Low2019}, followed by
+post-selection. The measured $\braket{\widetilde H}_n$ and
+$\braket{\widetilde H^2}_n$ are used to update the coefficients
+$\alpha_n$ and $\beta_n$, and the energy is obtained by diagonalizing
+the tridiagonal Lanczos matrix $T$, with diagonal elements $\alpha_n$
+and off-diagonal elements $\beta_n$.
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\columnwidth]{fig_circle.pdf}
+    \caption{Spectrum of $U=e^{-i\tau\widetilde H}$ on the unit circle
+    for two values of $\eta$. Thick line: arc occupied by the
+    eigenvalues, from the ground state $E_0$ to the highest level
+    $E_{\max}$. Dashed: empty arc, which carries no eigenvalue.}
+    \label{fig:circle}
+\end{figure}
+
+Since $\widetilde H$ and the propagator
+%
+\begin{equation}
+    U=e^{-i\tau\widetilde H},\qquad \tau=\eta\pi,\qquad 0<\eta<1,
+    \label{eq:U}
+\end{equation}
+%
+have the same eigenvectors, the walk of $\widetilde H$ can be replaced by
+$U$. An eigenvalue $x_\ell\in[-1,1]$ of $\widetilde H$ becomes an eigenvalue
+$z_\ell=e^{-i\tau x_\ell}$ of $U$, with $z_0$ corresponding to the ground state. 
+The spectrum of $U$ occupies a number of points on the arc
+$|\arg z|\leq\eta\pi$, and the rest of the circle, of angular width
+$2\pi(1-\eta)$, carries no eigenvalue. We call it the empty arc
+(Fig.~\ref{fig:circle}). A polynomial
+\begin{equation}
+\label{eq:P_LCU}
+Q(U)=\sum_k c_k U^k,
+\end{equation}
+acts on an eigenstate of $U$ as a
+multiplication by $Q(z_\ell)$.
+GQSP on $U$
+implements $Q(U)/\Lambda$ for any normalization factor $\Lambda\geq\max_{|z|=1}|Q(z)|$, with
+one ancilla and one controlled-$U$ per degree $k$, and the post-selection
+succeeds with probability $\|Q(U)\ket{\Phi_0}\|^2/\Lambda^2$, i.e.\
+$\Lambda^{-2}$ for a normalized vector $Q(U)\ket{\Phi_0}$. We use
+$\Lambda=\sum_k|c_k|$, which is the $1$-norm of the linear combination
+of unitaries in Eq. (\ref{eq:P_LCU})~\cite{Childs2017} and represents an upper bound on the smallest admissible normalization factor, see Appendix~\ref{app:gqsp}.
+
+\paragraph*{Szeg\H{o} recursion.}
+\label{sec:unitary}
+We look for the analogue of the Lanczos recursion for the unitary and
+non-Hermitian operator $U$, i.e.\ for orthonormal vectors
+%
+\begin{equation}
+    \ket{q_n}=Q_n(U)\ket{\Phi_0},\qquad
+    Q_n(z)=\sum_{k=0}^{n}c_{nk}z^k ,
+    \label{eq:qn}
+\end{equation}
+%
+that span the same space as $U^k\ket{\Phi_0}$, $k\leq n$. As in the
+Lanczos algorithm, they are obtained by applying the operator to the
+last vector and orthogonalizing against the previous ones, which leads to
+%
+\begin{equation}
+    h_{n+1,n}\ket{q_{n+1}}=U\ket{q_n}-\sum_{j=0}^{n}h_{jn}\ket{q_j},
+    \label{eq:arnoldi}
+\end{equation}
+%
+with $h_{jn}=\braket{q_j|U|q_n}$ and $h_{n+1,n}>0$ fixed by the
+normalization. This is the Arnoldi recursion. For a Hermitian operator,
+$h_{jn}=0$ for $j<n-1$ and Eq.~\eqref{eq:arnoldi} reduces to the
+three-term recursion~\eqref{eq:three_term}. Since $U$ is not Hermitian,
+all $n+1$ terms of the sum are present in general: the Hessenberg matrix $h$, with $h_{jn}$ coefficients, has a full upper triangle (upper
+Hessenberg form). On a quantum processor, iteration $n$ would then require
+$n+1$ matrix elements, $n$ of them between two different prepared
+states.
+
+Unitarity gives a shorter recursion~\cite{Szego1939,Simon2005,Gragg1993}:
+the sum in Eq.~\eqref{eq:arnoldi} is proportional to the single
+vector,
+%
+\begin{equation}
+    \sum_{j=0}^{n}h_{jn}\ket{q_j}=\overline{a_n}\,\ket{q_n^*},
+    \qquad \ket{q_n^*}=Q_n^*(U)\ket{\Phi_0},
+    \label{eq:collapse}
+\end{equation}
+%
+where $Q_n^*(z)=\sum_{k=0}^{n}\overline{c_{n,n-k}}\,z^k$ is the reversed
+polynomial, i.e.\ $Q_n$ with its coefficients conjugated and in
+reverse order.
+Equivalently, $\overline{a_n}=\braket{q_n^*|U|q_n}$.
+We use a standard notation for orthogonal polynomials on the
+unit circle~\cite{Simon2005}. As a consequence, the $n+1$ matrix elements at iteration $n$ can be
+replaced by one complex number $a_n$, and $\ket{q_n^*}$ is updated
+together with $\ket{q_n}$:
+%
+\begin{equation}
+    \begin{aligned}
+    \rho_n\ket{q_{n+1}}&=U\ket{q_n}-\overline{a_n}\,\ket{q_n^*},\\
+    \rho_n\ket{q_{n+1}^*}&=\ket{q_n^*}-a_n\,U\ket{q_n},
+    \end{aligned}
+    \qquad \rho_n=\sqrt{1-|a_n|^2},
+    \label{eq:szego}
+\end{equation}
+%
+with $\ket{q_0}=\ket{q_0^*}=\ket{\Phi_0}$.
+If $\rho_n=0$, i.e.\ $|a_n|^2=1$, the Krylov subspace is invariant under $U$ and the recursion terminates.
+This is the Szeg\H{o}
+recursion, and the $Q_n$ are the orthonormal polynomials on the unit
+circle for the spectral measure of $\ket{\Phi_0}$, i.e.\ the measure
+that puts the weight $w_\ell=|\braket{E_\ell|\Phi_0}|^2$ of
+$\ket{\Phi_0}$ on each eigenstate $\ket{E_\ell}$ of $U$ at the
+corresponding eigenvalue $z_\ell$:
+$\sum_\ell w_\ell\,\overline{Q_m(z_\ell)}\,Q_n(z_\ell)=\delta_{mn}$.
+Like the three-term recursion of Lanczos, the Szeg\H{o} recursion has a fixed
+length and one complex number per iteration, the Verblunsky coefficient
+$a_n$, $|a_n|<1$. The coefficients $a_k$ with $k<n$ vanish
+if and only if all the states $U^k\ket{\Phi_0}$ with $k\le n$ are orthonormal.
+The $a_n$ determine the whole Arnoldi matrix of
+Eq.~\eqref{eq:arnoldi}~\cite{Gragg1993,Simon2005},
+%
+\begin{equation}
+    h_{jn}=-\overline{a_n}\,a_{j-1}\prod_{m=j}^{n-1}\rho_m\quad(j\leq n),
+    \qquad h_{n+1,n}=\rho_n,
+    \label{eq:hessenberg}
+\end{equation}
+%
+with $a_{-1}\equiv-1$. The  matrix $h$ thus plays for OQSD the
+role of the matrix $T$ for OQKD, and the coefficients $a_n$ of OQSD that of the coefficients $(\alpha_n,\beta_n)$ of OQKD. A
+two-sided (bi-orthogonal) Lanczos recursion on
+$U$ would also give a three-term recursion, but it builds two
+bi-orthogonal sequences instead of one orthonormal sequence: it can
+break down, and its coefficients are overlaps between two
+different prepared states. The Szeg\H{o} recursion uses the unitarity of
+$U$ to keep a single orthonormal sequence and one expectation value per
+iteration.
+
+\begin{algobox}{Orthogonal quantum Szeg\H{o} diagonalization (OQSD)}
+\label{alg:szego}
+\begin{enumerate}
+\item \textbf{Initialization}:
+  \begin{enumerate}
+  \item Start from the reference state
+  \[
+    \ket{q_0}=\ket{q_0^*}=\ket{\Phi_0},\qquad Q_0=Q_0^*=1 .
+  \]
+  \item Set $a_{-1}=-1$ and the precision $\sigma=\varepsilon\tau/\Omega$.
+  \end{enumerate}
+\item \textbf{Iterations}:\\
+  For $n=0,1,\dots,n_{\max}-1$:
+  \begin{enumerate}
+  \item Compute classically the normalization and the GQSP angles of
+  $Q_n/\Lambda_n$, see Appendix~\ref{app:gqsp},
+  \[
+    \Lambda_n=\sum_{k\le n}|c_{nk}| .
+  \]
+  \item On a quantum processor, repeat until about $2/\sigma^2$
+  accepted samples for the real part of $m_n$, and as many for its
+  imaginary part:
+    \begin{enumerate}
+    \item Prepare $\ket{0}\ket{\Phi_0}$ and apply the GQSP circuit,
+    with $n$ controlled-$U$.
+    \item Measure the ancilla and keep the run if it is in $\ket{0}$
+    (probability $\Lambda_n^{-2}$). The system is then in $\ket{q_n}$.
+    \item Apply the Hadamard test of $U$ (one controlled-$U$), which
+    samples the real or imaginary part of
+    \[
+      m_n=\braket{q_n|U|q_n} .
+    \]
+    \end{enumerate}
+  \item Update the recursion classically,
+  \[
+    a_n=-\frac{\overline{m_n}}{\overline{a_{n-1}}},\qquad
+    \rho_n=\sqrt{1-|a_n|^2},
+  \]
+  \[
+    Q_{n+1}(z)=\frac{zQ_n(z)-\overline{a_n}Q_n^*(z)}{\rho_n},
+  \]
+  \[
+    Q_{n+1}^*(z)=\frac{Q_n^*(z)-a_nzQ_n(z)}{\rho_n}.
+  \]
+  \item Diagonalize the $(n+1)\times(n+1)$ truncation $h^{(n)}$ of $h$,
+  Eq.~\eqref{eq:hessenberg}, and read off from its eigenvalues $z_j^{(n)}$
+  \[
+    E_n=c-\frac{\Omega}{\tau}
+    \max_{0 \leq j \leq n} \arg z_j^{(n)}.
+  \]
+  \end{enumerate}
+\end{enumerate}
+\end{algobox}
+
+\paragraph*{Algorithm.}
+Applied on a quantum processor, Eq.~\eqref{eq:szego} defines OQSD,
+summarized in Algorithm~\ref{alg:szego}. The diagonal of
+Eq.~\eqref{eq:hessenberg} is an expectation value on the prepared state,
+%
+\begin{equation}
+    m_n\equiv\braket{q_n|U|q_n}=-\overline{a_n}\,a_{n-1},
+    \label{eq:diag}
+\end{equation}
+%
+which is a standard property of orthogonal polynomials on the unit
+circle~\cite{Gragg1993,Simon2005}. At each iteration, the classical computer
+computes the GQSP angles of $Q_n/\Lambda_n$, a quantum processor
+prepares $\ket{q_n}$ and measures $m_n$ by a Hadamard test. The classical computer deduces
+$a_n=-\overline{m_n}/\overline{a_{n-1}}$ and updates $Q_n$ and
+$Q_n^*$ with Eq.~\eqref{eq:szego}
+(multiplication by $U$ amounts to shifting the coefficients of $Q_n(U)$ by one power of $U$).
+This update requires $a_{n-1}\neq0$. If $a_{n-1}=0$, which can happen
+before the recursion terminates, $m_n$ vanishes whatever $a_n$, and
+$a_n$ can then be obtained from $\overline{a_n}=\braket{q_n^*|U|q_n}$,
+an overlap between two prepared states. The effect of a small
+$|a_{n-1}|$ is discussed below. Otherwise, the state
+$\ket{q_n^*}$ never has to be prepared, since only its polynomial
+$Q_n^*$ enters the update (and not expectation values computed from it). In OQSD, one complex expectation value $\braket{q_n|U|q_n}$ per iteration replaces the $\braket{\widetilde H}_n$ and $\braket{\widetilde H^2}_n$ of
+OQKD.
+
+\paragraph*{Readout.}
+The energy is read from the Ritz values
+$z_j^{(n)}$ defined as the eigenvalues of the $(n+1)\times(n+1)$ truncation of $h$, $h^{(n)}=[h_{kl}]_{k,l=0,...,n}$. They satisfy for $0 \leq j \leq n$
+\begin{equation}
+h^{(n)}{v}_j^{(n)}=z_j^{(n)}{v}_j^{(n)},
+\label{eq:ritz}
+\end{equation}
+where ${v}_j^{(n)}$ is the corresponding right Ritz eigenvector.
+The ground state has the largest
+argument,
+%
+\begin{equation}
+    E_n=c-\frac{\Omega}{\tau}
+    \max_{0 \leq j \leq n} \arg z_j^{(n)},
+    \label{eq:readout}
+\end{equation}
+%
+since
+$z_j^{(n)}=|z_j^{(n)}|e^{-i\tau x_j^{(n)}}$,
+where
+$x_j^{(n)}=-\arg z_j^{(n)} /\tau$ is the corresponding Ritz estimate of
+an eigenvalue of $\widetilde H$:
+a lower energy gives a larger argument, the
+reverse of the usual convention of QPE. An error on the phase is
+multiplied by $\Omega/\tau$ in the energy, so the precision required on
+$m_n$ is $\sigma=\varepsilon\tau/\Omega$, proportional to $\tau=\eta\pi$.
+A small filling fraction $\eta$ therefore costs more shots for two
+reasons, a higher required precision and a faster growth of the
+normalization $\Lambda_n$ (Sec.~\ref{sec:recursion_alone}), although it
+converges in fewer iterations. The division by $a_{n-1}$ amplifies the
+statistical error on $a_n$ when $|a_{n-1}|$ is small, but the energy
+error stays of the order of the noise on $m_n$
+(Sec.~\ref{sec:recursion_alone}). The truncated matrix $h^{(n)}$ is a
+projection of $U$ and is not unitary,
+since $U\ket{q_n}$ has a component $\rho_n$ outside the first $n+1$
+vectors. Its eigenvalues $z_j^{(n)}$, the zeros of $Q_{n+1}$, lie strictly inside
+the unit disk, and $E_n$ is not a variational upper bound: before
+convergence, $E_n$ can fall below $E_0$. Note that replacing the last
+coefficient $a_n$ by a number of unit modulus makes the truncated matrix
+$h^{(n)}$ unitary, with eigenvalues on the unit circle~\cite{Jones1989,Simon2007}.
+This unitary truncation is that of the isometric Arnoldi
+method~\cite{Gragg1993} used in Ref.~\cite{Kirby2025}. Choosing this
+number so that one eigenvalue lies in the middle of the empty arc
+removes the readouts below $E_0$, see Appendix~\ref{app:eta_one}.
+
+\paragraph*{Number of shots and conditioning.}
+As in Ref.~\cite{OQKD2026}, OQSD is run up to the first number of iterations
+$D_\varepsilon$, i.e.\ the depth in calls to $U$, at which the energy error is below $\varepsilon$. Each
+measured quantity is needed to a precision $\sigma$, i.e.\ about
+$1/\sigma^2$ accepted samples, each costing $\Lambda_n^2$ executions,
+leading to the number of shots required to reach the accuracy
+$\varepsilon$:
+%
+\begin{equation}
+    N_{\mathrm{shots}}(\varepsilon)
+    =\frac{1}{\sigma^2}\sum_{n<D_\varepsilon}\Lambda_n^2 ,
+    \label{eq:shots}
+\end{equation}
+%
+with $\sigma=\varepsilon\tau/\Omega$ for OQSD and $\sigma=\varepsilon/\Omega$
+for OQKD. Note that amplitude amplification~\cite{Brassard2002} can be
+used to trade the $\Lambda_n^2$ repetitions for circuits $\Lambda_n$
+times deeper.
+
+In contrast, non-orthogonal Krylov methods measure the overlap matrix
+$S_n=[\braket{b_j|b_k}]_{j,k\leq n}$ of a basis $\{\ket{b_0},\dots,\ket{b_n}\}$
+spanning the Krylov space, for instance the monomials
+$\ket{b_k}\propto\widetilde H^k\ket{\Phi_0}$, the Chebyshev vectors
+$\ket{b_k}\propto T_k(\widetilde H)\ket{\Phi_0}$, or the time-evolved states
+$\ket{b_k}=U^k\ket{\Phi_0}$ of real-time QKD. The condition number
+$\kappa(S_n)$ grows exponentially with $n$. For our small benchmark
+systems $\kappa(S_n)$ reaches the inverse machine precision before, or at about, the number of iterations needed to reach $\varepsilon=10^{-6}$, see
+Fig.~\ref{fig:conditioning}, Appendix~\ref{app:kappa}. The orthonormal
+Krylov (Lanczos) vectors, obtained from this basis by a Gram-Schmidt
+process, read $\ket{q_k}=\sum_{j\leq k}c_{kj}\ket{b_j}$, and
+$\Lambda_k=\sum_{j\leq k}|c_{kj}|$ is the normalization of their preparation as
+a linear combination of the $\ket{b_j}$. We show in
+Appendix~\ref{app:kappa} that
+%
+\begin{equation}
+    \frac{\max_{k\leq n}\Lambda_k^2}{n+1}\;\leq\;\kappa(S_n)\;\leq\;
+    (n+1)\sum_{k\leq n}\Lambda_k^2 .
+    \label{eq:kappa_lambda}
+\end{equation}
+%
+Up to factors polynomial in $n$, the condition number of the overlap
+matrix is the square of the largest normalization. Yet, preparing
+orthonormal vectors does not remove the ill-conditioning of the Krylov
+basis: it turns it into a number of repetitions, $\Lambda_n^2$ per
+accepted sample, instead of a precision requirement on measured matrix
+elements.
+
+%=====================================================================
+\section{Relation to quantum phase estimation}
+\label{sec:qpe}
+%=====================================================================
+
+
+QPE~\cite{Kitaev1995,Cleve1998} with $\log_2 M$ phase qubits, implying $M$ powers of $U$, uses similar
+ingredients to OQSD.
+Although these methods produce different
+outputs, they share interesting relationships.
+
+In QPE, the outcome $j$ of a phase-register measurement leaves the
+system register in the state
+%
+\begin{equation}
+    \ket{\chi_j}\propto\sum_{k=0}^{M-1}e^{i\theta_jk}\,U^k\ket{\Phi_0},
+    \qquad \theta_j=\frac{2\pi j}{M},
+    \label{eq:qpe}
+\end{equation}
+%
+which is a polynomial filter of $\ket{\Phi_0}$ whose modulus is maximal at
+$z=e^{-i\theta_j}$,
+with a characteristic width $\sim2\pi/M$ and
+coefficients that do not depend on $\ket{\Phi_0}$~\cite{Cleve1998}.
+OQSD instead measures
+$m_n=\braket{q_n|U|q_n}$ to construct the Verblunsky
+coefficients $a_n$, the matrix $h^{(n)}$, and its Ritz
+values $z_j^{(n)}$ and vectors $v_j^{(n)}$.
+
+Suppose that the so-called time-evolved states
+$\ket{\Phi_k}=U^k\ket{\Phi_0}$,
+whose overlaps are
+$S_{kl}^{\ket{\Phi}}=
+\braket{\Phi_k|\Phi_l}
+=\braket{\Phi_0|U^{l-k}|\Phi_0}
+=\mu_{l-k}$,
+were orthonormal. Then all
+$a_n$ vanish,
+$\ket{q_k}=\ket{\Phi_k}$,
+and $h^{(n)}$ reduces to its
+subdiagonal: $U$ shifts $U^k\ket{\Phi_0}$ to
+$U^{k+1}\ket{\Phi_0}$.
+Truncating the recursion at order $M$ with the unitary truncation of
+Sec.~\ref{sec:setting}, i.e.\ with a last coefficient of unit modulus,
+here $a_{M-1}=1$, the truncated $h^{(M-1)}$ becomes the cyclic shift. Its
+eigenvalues are $e^{-i\theta_j}$ for $j=0,\ldots,M-1$,
+with $\theta_j$ defined as in Eq. (\ref{eq:qpe}),
+thus corresponding to the QPE phase grid.
+The eigenvectors of the truncated $h^{(M-1)}$ are
+$v_j^{(M-1)}=f_j$,
+where
+\begin{equation}
+(f_j)_k=e^{i\theta_jk}/\sqrt M
+\label{eq:fourier}
+\end{equation}
+are normalized ``Fourier vectors''.
+Their combinations define the Krylov states
+$\ket{r_j^{(M-1)}}=
+\sum_{k=0}^{M-1}(v_j^{(M-1)})_k\ket{q_k}$,
+which coincide with the normalized QPE states
+of Eq.~\eqref{eq:qpe} in the orthonormal limit.
+Diagonalizing the cyclic shift thus amounts to
+applying the discrete Fourier transform used in QPE
+in this orthonormal setting.
+The phase grid values and the
+projected output states
+of QPE can thus be related to the
+Ritz values and Ritz
+vectors of OQSD computed as if the time-evolved states were
+orthonormal.
+
+In the general OQSD case, the overlaps of the
+time-evolved states
+are encoded in the
+coefficients $a_n$. OQSD uses them to
+obtain Ritz values that approach the eigenvalues
+of $U$ as the Krylov space converges,
+instead of values on a grid of resolution $1/M$.
+So, OQSD
+can filter towards the lowest eigenvalue for $w_0\neq0$
+but is non-unitary.
+The price to pay is a post-selection overhead
+$\Lambda_n^2$,
+which itself grows when $w_0$ is small.
+QPE instead uses the quantum Fourier transform and a
+unitary circuit without requiring the time-evolved
+states to be orthogonal. The price to pay is that the phase is sampled
+on a grid of finite resolution $1/M$.
+The ground state is
+sampled with probability related to its weight $w_0$ in
+$\ket{\Phi_0}$
+and to the finite resolution of the grid
+(which can substantially
+lower the probability of a given phase outcome through the Dirichlet kernel~\cite{MessudSennane2026}).
+The two methods thus exhibit different depth and sampling trade-offs:
+QPE has a depth $\propto1/\varepsilon$ and a sampling overhead
+$\propto w_0^{-1}$
+for selecting the ground-state eigencomponent,
+whereas OQSD has a depth
+$\propto\log(1/\varepsilon)$
+in the exponential-convergence regime
+and a post-selection overhead $\Lambda_n^2$.
+
+The relation between QPE and the Szeg\H{o} construction
+can be extended beyond the case of orthonormal time-evolved
+states, by considering the QPE probability of measuring
+phase outcome $j$,
+%
+\begin{equation}
+p_j^{\mathrm{QPE}}=
+\left\|
+\frac{1}{M}\sum_{k=0}^{M-1}
+e^{i\theta_jk}U^k\ket{\Phi_0}
+\right\|^2.
+\label{eq:qpe_prob}
+\end{equation}
+%
+It can be rewritten as
+%
+\begin{equation}
+    p_j^{\mathrm{QPE}}=
+    \frac{1}{M}f_j^\dagger S^{\ket{\Phi}}f_j,
+    \label{eq:qpe_gram}
+\end{equation}
+%
+where the OQSD time-evolved-state overlap matrix
+$S_{kl}^{\ket{\Phi}}=\mu_{l-k}$, usually not
+equal to $\delta_{kl}$, appears explicitly.
+This highlights that the QPE probabilities depend on the same
+spectral moments $\mu_{l-k}$ that determine the Szeg\H{o}
+recursion, without assuming that the time-evolved states
+are orthogonal.
+The case of vanishing Verblunsky coefficients, for which
+$S^{\ket{\Phi}}=I$ over the considered Krylov space, is recovered
+as a special case
+(Eq.~\eqref{eq:qpe_gram} then gives
+$p_j^{\mathrm{QPE}}=1/M$,
+i.e.\ a uniform phase-register distribution).
+
+More explicitly, the spectral moments can be represented
+exactly, for $|k|<M$, by $M$ phases $\vartheta_\ell$
+and positive weights $\omega_\ell$ through
+Szeg\H{o} quadrature~\cite{Jones1989,Gragg1993,Simon2005}:
+%
+\begin{equation}
+\mu_k=\sum_{\ell=1}^{M}
+\omega_\ell e^{-ik\vartheta_\ell},
+\qquad |k|<M.
+\label{eq:quadrature}
+\end{equation}
+%
+The nodes $e^{-i\vartheta_\ell}$ are the eigenvalues of the unitary
+truncation of $h^{(M-1)}$ (Sec.~\ref{sec:setting}), and $\omega_\ell$
+is the weight of $\ket{\Phi_0}$ on the corresponding eigenvector.
+Substituting this expression into
+Eq.~\eqref{eq:qpe_gram} gives
+%
+\begin{equation}
+p_j^{\mathrm{QPE}}=
+\sum_{\ell=1}^{M}\omega_\ell
+\left|
+\frac1M\sum_{k=0}^{M-1}
+e^{ik(\theta_j-\vartheta_\ell)}
+\right|^2.
+\label{eq:qpe_szego}
+\end{equation}
+%
+Thus, the same spectral moments determine both the
+Szeg\H{o} recursion ($M$ nodes and weights indexed by $\ell$) and the QPE probabilities ($M$ phase outcomes indexed by $j$).
+The phases $\vartheta_\ell$ need not coincide with
+the exact eigenphases of $U$: the equality concerns
+the QPE probabilities, not an exact reconstruction
+of the spectrum.
+
+Finally, a relation between QPE and the Szeg\H{o} construction can also be established at the state fidelity level.
+Let $w_0=|\braket{E_0|\Phi_0}|^2$.
+For any polynomial $P$ of degree less than $M$ such that $\|P(U)\ket{\Phi_0}\|=1$,
+the OQSD output state fidelity w.r.t. the exact ground-state is
+$|\braket{E_0|P(U)|\Phi_0}|^2=w_0|P(z_0)|^2$, bounded by
+\[
+w_0|P(z_0)|^2
+\leq F_M^{\mathrm{opt}}
+= w_0\sum_{k=0}^{M-1}|Q_k(z_0)|^2
+\leq1,
+\]
+where the first inequality follows from
+the fact that the orthonormal polynomials $Q_0,\ldots,Q_{M-1}$
+form a basis of polynomials of degree less than $M$ and the Cauchy--Schwarz inequality.
+Now, for any QPE phase measurement outcome $j$,
+the projected QPE output state fidelity w.r.t. the exact ground state satisfies
+\[
+|\braket{E_0|\chi_j}|^2
+=\frac{w_0}{p_j^{\mathrm{QPE}}}
+\left|\frac{1}{M}\sum_{k=0}^{M-1}
+e^{i\theta_jk}z_0^k\right|^2
+\leq F_M^{\mathrm{opt}}.
+\]
+This bounds the QPE output fidelity by the maximum
+fidelity attainable in the same polynomial Krylov space, establishing some additional link between the two methods.
+
+A relation between real-time Krylov methods and QPE was noted in
+Ref.~\cite{Klymko2022}, where QPE and real-time Krylov diagonalization
+are shown to be formally equivalent when the Toeplitz overlap matrix is
+circulant, i.e.\ for commensurate eigenphases.
+The properties of orthogonal polynomials
+on the unit circle used here are standard~\cite{Simon2005}. To our
+knowledge, their reading in terms of QPE has not been
+made explicit.
+We further demonstrated that the cyclic-shift construction above recovers the QPE
+Fourier filters when the Verblunsky coefficients are
+formally set to zero.
+More generally, Eqs.~\eqref{eq:qpe_gram} and
+\eqref{eq:qpe_szego} relate the QPE outcome distribution
+to the spectral moments underlying the Szeg\H{o}
+recursion, without requiring orthogonality of the
+time-evolved states.
+They concern the QPE outcome probabilities and output states, not an
+equivalence between the quantum circuits or their costs.
+
+
+%=====================================================================
+\section{Ground-state preparation for QPE with Krylov methods}
+\label{sec:prep}
+%=====================================================================
+
+The Ritz vector of the ground state can be used as the initial state of
+QPE~\cite{Lee2026,OQKD2026}. In this section we first derive a bound
+that holds for any polynomial filter, and then quantify the gain
+obtained when OQSD prepares the initial state of QPE. Everything except
+the cost of measuring the recursion coefficients applies to any Krylov
+method that provides the Ritz polynomial.
+
+QPE initialized from $\ket{\Phi_0}$ returns the ground state with
+probability $w_0$, and therefore needs about $w_0^{-1}$ repetitions. One
+may hope that a Krylov method, which prepares filtered states, avoids
+this factor. It does not: post-selection can make the accepted states
+purer, but it cannot make the ground state more frequent. Let
+$z_0=e^{-i\tau x_0}$, with $x_0=(E_0-c)/\Omega$, be the eigenvalue of
+$U$ for the ground state $\ket{E_0}$. A polynomial $P(U)$ multiplies
+the ground-state component of $\ket{\Phi_0}$ by $P(z_0)$, so that the
+weight of the ground state in $P(U)\ket{\Phi_0}$ is $w_0|P(z_0)|^2$.
+
+\emph{Cost of OQSD.} Apply this to the Krylov vectors
+$\ket{q_k}=Q_k(U)\ket{\Phi_0}$. The ground state has the weight
+$w_0|Q_k(z_0)|^2$ on each of them, and since they are orthonormal these
+weights add up to at most one:
+%
+\begin{equation}
+    \sum_{k<D}|Q_k(z_0)|^2\leq\frac{1}{w_0},
+    \label{eq:christoffel}
+\end{equation}
+%
+with equality once the ground state lies in the Krylov space, i.e.\ at
+convergence. The left-hand side is the inverse of the Christoffel
+function at $z_0$~\cite{Simon2005}. The smaller $w_0$, the larger the
+polynomials must be at $z_0$. The normalization $\Lambda_k=\sum_{j\leq k}|c_{kj}|$
+bounds $|Q_k|$ on the whole circle, so a converged OQSD run has
+$\sum_{k<D}\Lambda_k^2\gtrsim w_0^{-1}$ and, by Eq.~\eqref{eq:shots},
+needs at least of order $1/(\sigma^2w_0)$ shots. The factor $w_0^{-1}$
+of QPE is still there: OQSD pays it as post-selection rather than at the
+readout of the phase register.
+
+\emph{Any filtered state.} 
+The same observation bounds any state
+prepared by a polynomial filter, for instance a Ritz vector used as the
+initial state of QPE. 
+Let $\ket{r}=r(U)\ket{\Phi_0}$ be a normalized
+state prepared by GQSP: the circuit applies $r(U)/\Lambda_r$ and
+succeeds with probability $\Lambda_r^{-2}$. Its fidelity with the
+ground state is $F=w_0|r(z_0)|^2$, and $|r(z_0)|\leq\Lambda_r$. Hence
+%
+\begin{equation}
+    \frac{F}{\Lambda_r^2}\leq w_0 .
+    \label{eq:fidelity_bound}
+\end{equation}
+%
+The left-hand side is the probability that one run of the circuit is
+accepted and yields the ground state, and the right-hand side is the
+probability of finding the ground state directly in $\ket{\Phi_0}$. A
+filter can remove the excited components, but it cannot enlarge the
+ground-state amplitude $\sqrt{w_0}$: the accepted states can reach
+$F\to1$, yet the fraction of all runs that yield the ground state stays
+at most $w_0$. QPE preceded by a polynomial filter thus needs at least
+as many attempts, $w_0^{-1}$, as QPE alone. What changes is where an
+attempt fails: at the post-selection, at the end of a short circuit,
+rather than at the readout of a full QPE circuit. The same ceiling
+appears for filters implemented on a block
+encoding~\cite{Lee2026,Park2026}.
+
+\emph{Hybrid scheme.} The bound~\eqref{eq:fidelity_bound} fixes the
+number of attempts, but not their cost. In QPE alone, each of the
+$w_0^{-1}$ attempts is a full circuit of $M=2\pi\Omega/(\tau\varepsilon)$
+calls to $U$ for an accuracy $\varepsilon$. A few OQSD iterations can
+make most attempts fail on short circuits instead:
+%
+\begin{enumerate}
+\item Run OQSD for a small number $n$ of iterations. The measured
+coefficients $a_0,\dots,a_{n-1}$ give the truncated $h^{(n-1)}$, and its eigenvector $y$ for the
+ground state gives the Ritz polynomial $r_n=\sum_{j=0}^{n-1}y_jQ_j$.
+\item Prepare the Ritz vector $\ket{r_n}=r_n(U)\ket{\Phi_0}$ by GQSP. An
+attempt costs about $n$ calls to $U$ and succeeds with probability
+$\Lambda_{r_n}^{-2}$.
+\item After each successful preparation, run QPE on $\ket{r_n}$. It
+returns the ground state with probability $F_n$, the fidelity of
+$\ket{r_n}$, instead of $w_0$.
+\end{enumerate}
+%
+Obtaining the ground state once thus takes on average $1/F_n$ runs of
+QPE and $\Lambda_{r_n}^2/F_n$ preparation attempts. To compare, we
+define the number of calls to $U$ for QPE alone and for the hybrid
+OQSD+QPE scheme,
+%
+\begin{equation}
+    \begin{aligned}
+    C_{\mathrm{QPE}}&=\frac{M}{w_0},\\
+    C_{\mathrm{hyb}}(n)&=N_{\mathrm{rec}}(n)
+    +\frac{(n+1)\Lambda_{r_n}^2}{F_n}+\frac{M}{F_n},
+    \end{aligned}
+    \label{eq:hybrid}
+\end{equation}
+%
+where the three terms of $C_{\mathrm{hyb}}$ correspond to the three
+steps. Note that certified bounds on the fidelity $F_n$ of the prepared
+state, which sets the number of QPE runs, can be obtained from
+Hamiltonian moments and bounds on the energy levels~\cite{LinIzmaylov2026}. For step~1 we take
+$N_{\mathrm{rec}}(n)=\sum_{k<n}(k+1)\Lambda_k^2/\sigma_n^2$, with the
+coefficients measured only to the precision
+$\sigma_n=\varepsilon_n\tau/\Omega$ that matches the error
+$\varepsilon_n$ of the Ritz value at depth $n$. The
+bound in Eq.~\eqref{eq:fidelity_bound} still holds: the preparation attempts
+are at least as many as the attempts of QPE alone,
+$\Lambda_{r_n}^2/F_n\geq w_0^{-1}$. The gain is that each of them costs
+$n$ calls instead of $M$. When the QPE runs dominate $C_{\mathrm{hyb}}$,
+the gain $C_{\mathrm{QPE}}/C_{\mathrm{hyb}}$ approaches $F_n/w_0$, the
+factor by which OQSD has raised the weight of the ground state. It is
+at most $w_0^{-1}$, and the depth of the circuits remains that of QPE.
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=\textwidth]{hybrid_gain.pdf}
+    \caption{OQSD ($\eta=0.9$) as state preparation for QPE: gain
+    $C_{\mathrm{QPE}}/C_{\mathrm{hyb}}(n)$ in total number of calls to
+    $U$, Eq.~\eqref{eq:hybrid}, as a function of the number $n$ of OQSD
+    iterations, for three initial weights (colors) and two target
+    accuracies (solid: $\varepsilon=10^{-6}$, dashed:
+    $\varepsilon=10^{-3}$). N\'eel: $w_0=8.2\times10^{-3}$ (Hubbard) and
+    $4.0\times10^{-3}$ ($J_1$-$J_2$). Circles: optimal number of
+    iterations, with the corresponding gain for $\varepsilon=10^{-6}$.
+    Dotted: no gain. (a) Hubbard chain, (b) $J_1$-$J_2$ model.}
+    \label{fig:hybrid}
+\end{figure*}
+
+\emph{Choice of the number of iterations.} More iterations raise $F_n$
+and save QPE runs, but $N_{\mathrm{rec}}(n)$ and $\Lambda_{r_n}^2$ grow
+exponentially with $n$. Fig.~\ref{fig:hybrid} shows the gain as a
+function of $n$ on the benchmarks of Sec.~\ref{sec:numerics}, from the
+N\'eel state and for smaller weights. It first grows with $n$, then
+falls once the cost $N_{\mathrm{rec}}(n)$ of measuring the coefficients
+dominates. A few iterations suffice: the Ritz value is still far from converged,
+but the weight of the ground state has already grown by orders of
+magnitude. On the $J_1$-$J_2$ model from the N\'eel state at
+$\varepsilon=10^{-6}$, for instance, ten iterations raise it to
+$F_n\approx0.3$: QPE is run a few times instead of a few hundred, and
+the preparation attempts, on short circuits, cost much less than a
+single QPE run. The gain grows when $w_0$ or $\varepsilon$ decreases.
+Note that filters fixed in advance, such as the optimal polynomial
+filter of Ref.~\cite{Lin2020b}, need an estimate of $E_0$ and of the
+spectral gap $\Delta=E_1-E_0$ to set their position and width, and their degree grows as
+the inverse of the gap. The Ritz polynomial $r_n$ needs neither: it is
+fixed by the measured coefficients and adapts to the weights of the
+eigenstates in $\ket{\Phi_0}$, at the price of the measurements counted
+in $N_{\mathrm{rec}}(n)$.
+
+\emph{Other Krylov methods.} Run to convergence, OQSD alone costs more
+than QPE in total time, although its circuits are shorter by orders of
+magnitude. The hybrid scheme uses it only where it is cheap,
+in its first iterations, and leaves the final accuracy to QPE. Amplitude
+amplification of the preparation would replace $\Lambda_{r_n}^2/F_n$ by
+$\Lambda_{r_n}/\sqrt{F_n}\geq1/\sqrt{w_0}$, at the price of deeper
+preparation circuits. The Ritz polynomial $r_n$ depends only on the
+coefficients $a_k$, $k<n$, which can equally be obtained from measured
+moments (Sec.~\ref{sec:comparison}). The scheme therefore applies to
+real-time QKD as well, with a different cost $N_{\mathrm{rec}}$ and a
+Ritz polynomial obtained from a regularized problem. This is the
+approach of filtered QPE~\cite{Lee2026}, where Krylov filters built
+from moments, with a penalty that trades overlap for success
+probability, reduce the runtime of QPE by more than two orders of
+magnitude on Fermi-Hubbard models. The gains of
+Fig.~\ref{fig:hybrid} are of the same order. With OQSD, the
+coefficients are measured on orthonormal states without threshold, and
+the preparation of the initial state uses the same GQSP circuits as the
+measurements.
+
+%=====================================================================
+\section{Results}
+\label{sec:numerics}
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=\textwidth]{unitary_lanczos.pdf}\\[2pt]
+    \includegraphics[width=\textwidth]{unitary_lanczos_j1j2.pdf}
+    \caption{OQSD for several $\eta$, compared with OQKD (dashed), on the
+    Hubbard chain (top) and on the $J_1$-$J_2$ model (bottom).
+    (a) Ground-state energy error. (b) Normalization
+    $\Lambda_n=\sum_{k\leq n}|c_{nk}|$. The vertical axis is cut at the largest
+    value reached by OQKD. (c) Number of shots, Eq.~\eqref{eq:shots},
+    and fitted exponent $\gamma$ of $N_{\mathrm{shots}}\propto\varepsilon^{-\gamma}$.}
+    \label{fig:unitary}
+\end{figure*}
+
+We consider two benchmarks, both started from the N\'eel state. The
+first is the one-dimensional Hubbard chain
+%
+\begin{equation}
+    H=-t\sum_{i,s}\big(c^\dagger_{is}c_{i+1,s}+\mathrm{h.c.}\big)
+    +U_{\mathrm H}\sum_in_{i\uparrow}n_{i\downarrow},
+    \label{eq:hubbard}
+\end{equation}
+%
+where $c^\dagger_{is}$ creates an electron of spin $s$ on site $i$ and
+$n_{is}=c^\dagger_{is}c_{is}$, with $N=14$ sites, open boundaries,
+hopping $t=1$ and on-site interaction $U_{\mathrm H}=4$, at half filling
+and zero magnetization (dimension $1.2\times10^{7}$). The ground-state
+weight of the N\'eel state is $w_0=8.2\times10^{-3}$, below the value
+$0.1$ taken as sufficient in the analysis of thresholded Krylov methods
+of Ref.~\cite{Epperly2022}, and the relative spectral gap is
+$(E_1-E_0)/(E_{\max}-E_0)=0.0046$. The second benchmark is the
+frustrated Heisenberg model of Ref.~\cite{OQKD2026},
+%
+\begin{equation}
+    H=J_1\sum_{\langle i,j\rangle}\mathbf S_i\cdot\mathbf S_j
+    +J_2\sum_{\langle\langle i,j\rangle\rangle}\mathbf S_i\cdot\mathbf S_j ,
+    \label{eq:j1j2}
+\end{equation}
+%
+where $\mathbf S_i$ is the spin-$1/2$ operator of site $i$ and the sums
+run over nearest and next-nearest neighbors, on a periodic $4\times6$
+square lattice with $J_1=1$ and $J_2=0.5$, in the sector $S_z=0$
+(dimension $2.7\times10^{6}$), with $w_0=4.0\times10^{-3}$ and a
+relative spectral gap of $0.021$. Note that the N\'eel state is not an
+eigenstate of the total spin $\mathbf S^2$: the first excited level
+with a weight in $\ket{\Phi_0}$ is not restricted to the spin sector of
+the ground state. Starting from a state of definite total spin would
+remove the other sectors from the spectral measure and may speed up the
+convergence of all Krylov methods.
+
+We compare OQSD with two references, along two axes. OQKD uses the same
+orthogonal construction with another access to the Hamiltonian
+(Sec.~\ref{sec:recursion_alone}), whereas real-time QKD uses the same
+propagator with another treatment of the ill-conditioning
+(Sec.~\ref{sec:comparison}). The first reference is OQKD~\cite{OQKD2026},
+the exact Lanczos recursion on $\widetilde H$ with an ideal block
+encoding (Sec.~\ref{sec:recursion_alone}). The second is real-time QKD,
+i.e.\ thresholded Krylov diagonalization from the moments of the same
+propagator (Sec.~\ref{sec:comparison}). In all methods, the
+Hamiltonian is rescaled as in Sec.~\ref{sec:setting} with a window set by
+the exact extremal eigenvalues: $c$ is the center of the spectrum and
+$\Omega$ exceeds its half-width by $0.5\%$, so that the spectrum
+occupies a fraction $\eta/1.005$ of the circle for OQSD. OQSD can
+estimate this window itself, see below, whereas a block encoding reaches it only
+by spectral amplification, see Appendix~\ref{app:cost}. Gates are exact,
+$U$ is applied without Trotter error, and expectation values are exact
+unless stated otherwise.
+
+\subsection{OQSD versus OQKD}
+\label{sec:recursion_alone}
+
+\paragraph*{Filling fraction and spectral window.}
+Fig.~\ref{fig:unitary} shows a trade-off controlled by $\eta$. For
+small $\eta$ the arc occupied by the spectrum is short and looks
+locally like an interval: the convergence is close to that of OQKD, but
+$Q_n$, small on the arc, grows on the long empty arc, and $\Lambda_n$
+grows much faster than for OQKD. For $\eta\to1$ the empty arc shrinks
+and $\Lambda_n$ grows more slowly than for OQKD. However, the ground
+state and the highest level, at the two ends of the arc, then become
+close on the circle across the short empty arc, which slows down the
+convergence: at $\eta=0.9$ and $0.95$ OQSD needs up to about twice as
+many iterations as OQKD. In the noiseless cost model of
+Eq.~\eqref{eq:shots}, $N_{\mathrm{shots}}$ nevertheless decreases with
+$\eta$, and falls below that of OQKD at $\eta=0.95$ on the Hubbard chain
+and already at $\eta=0.9$ on the $J_1$-$J_2$ model
+[Fig.~\ref{fig:unitary}(c)]. The filling fraction thus sets a trade-off
+between the number of iterations and the number of shots.
+
+A filling close to one requires a window close to the spectrum. A
+window too wide wastes part of the circle: with
+$\Omega_s=(E_{\max}-E_0)/2$ the half-width of the spectrum, the spectrum
+only fills the fraction $\eta\,\Omega_s/\Omega$. The window given by the
+1-norm of the Pauli decomposition is two to four times too wide, so that
+a nominal $\eta=0.95$ falls to $0.5$ or below, at a cost of many orders
+of magnitude in shots, and OQKD suffers equally from a loose
+normalization of its block encoding. A window too narrow is worse: if
+it misses more than a fraction $1-\eta$ of the spectrum, the top of the
+spectrum wraps around the circle next to the ground state, and the
+readout returns a wrong level. Since the spectral width is not known in
+advance, OQSD is first run with the loose window, which always contains
+the spectrum. Its two extreme Ritz values approach the edges from
+inside, and about twenty iterations give the width to $1\%$, enough for
+$\eta=0.99$. OQSD is then restarted with the estimated window, slightly
+enlarged, see Appendix~\ref{app:window}. The convergence and the readout
+of OQSD at $\eta=0.99$ are discussed in Appendix~\ref{app:eta_one}.
+
+\paragraph*{Measurement cost.}
+The exponent $\gamma$ of $N_{\mathrm{shots}}\propto\varepsilon^{-\gamma}$
+[Fig.~\ref{fig:unitary}(c) and Fig.~\ref{fig:gamma} of
+Appendix~\ref{app:figs}] decreases with $\eta$ and, for $\eta\gtrsim0.9$,
+becomes comparable to that of OQKD. It follows from two rates. We write
+$\Lambda_n\propto e^{\nu n}$ for the growth of the normalization and
+$|E_n-E_0|\propto e^{-r_cn}$ for the convergence, which is exponential
+as for Krylov approaches~\cite{Saad1980}. The number of iterations
+needed is then $D_\varepsilon\simeq\ln(1/\varepsilon)/r_c$, which is
+the origin of the logarithmic depth, and the sum in
+Eq.~\eqref{eq:shots} is dominated by its last term,
+$\Lambda_{D_\varepsilon}^2\propto\varepsilon^{-2\nu/r_c}$. With
+$\sigma\propto\varepsilon$,
+%
+\begin{equation}
+    \gamma\simeq2+\frac{2\nu}{r_c} .
+    \label{eq:gamma}
+\end{equation}
+%
+The first term comes from the statistical cost $1/\sigma^2$, and the
+second from the growth of $\Lambda_n^2$ over the $D_\varepsilon$
+iterations. The rates fitted on the convergence curves reproduce the
+fitted exponents closely. Increasing $\eta$ lowers both rates, $\nu$
+faster than $r_c$. The rate $\nu$ is set mainly by the filling
+fraction, whereas $r_c$ decreases when the gap closes, so that $\gamma$
+is expected to grow with system size.
+
+\paragraph*{Statistical noise.}
+The cost model of Eq.~\eqref{eq:shots} assumes that a precision $\sigma$
+on the measured quantities gives the accuracy
+$\varepsilon=\delta E_\sigma$ on the energy, where
+$\delta E_\sigma=\Omega\sigma$ for OQKD and $\Omega\sigma/\tau$ for OQSD
+is the noise expressed in energy units. We test this assumption by
+adding an independent Gaussian error at every iteration, of standard
+deviation $\sigma$ on $\braket{\widetilde H}_n$ and on
+$\braket{\widetilde H^2}_n$ for OQKD, and $\sigma/\sqrt2$ on the real
+and imaginary parts of $m_n$ for OQSD, see Fig.~\ref{fig:noise},
+Appendix~\ref{app:figs}. The next polynomial is built from the noisy
+coefficients. No threshold is applied to the coefficients: a run is
+stopped only when the noisy data are inconsistent, i.e.\ $|a_n|\geq1$
+for OQSD or $\beta_{n+1}^2\leq0$ for OQKD. Both methods converge until the error reaches a plateau,
+nearly proportional to the noise [Fig.~\ref{fig:noise}(c)]. For OQSD at
+$\eta=0.9$, the plateau is about the noise in energy units, as the cost
+model assumes, and it fluctuates more from one realization to the next:
+errors on $a_n$ propagate through the recursion~\eqref{eq:szego} and
+through the division in $a_n=-\overline{m_n}/\overline{a_{n-1}}$, and
+at the largest noise OQSD no longer converges. For OQKD, the plateau is
+ten to twenty times lower: at equal energy accuracy, OQKD tolerates a
+noise ten to twenty times larger than the cost model assumes, so that
+the model underestimates the number of shots of OQSD relative to OQKD. Correcting the cost model by the measured plateaus,
+OQSD at $\eta=0.9$ remains cheaper than OQKD on the $J_1$-$J_2$ model,
+except at the lowest accuracies, where the two become comparable. On the
+Hubbard chain, where it was already more expensive, the difference
+grows.
+
+\paragraph*{Dependence on the initial weight.}
+To control $w_0$, we use the family of initial states
+$\ket{\Phi_0(w_0)}=\sqrt{w_0}\ket{E_0}+\sqrt{1-w_0}\ket{R}$, where
+$\ket{R}$ is the normalized component of the N\'eel state orthogonal to
+the ground state. The weights of the N\'eel state and of a random
+state are marked on the figures. A smaller weight costs only about
+$\ln(1/w_0)/r_c$ additional iterations, over which $\Lambda_n$ grows by a
+factor $w_0^{-\nu/r_c}$. The normalization at the number of iterations
+that reaches $\varepsilon=10^{-6}$ therefore follows a power law,
+$\Lambda_{D_\varepsilon}\propto w_0^{-s}$ with $s\simeq\nu/r_c$, over
+twenty decades of weight, see Fig.~\ref{fig:w0}, Appendix~\ref{app:figs},
+at $\eta=0.9$. The number of shots, dominated by
+$\Lambda_{D_\varepsilon}^2$, scales as $w_0^{-2s}$:
+more steeply than the floor $1/(\sigma^2w_0)$ of
+Eq.~\eqref{eq:christoffel}, but less than the $w_0^{-2}$ of statistical
+phase estimation~\cite{Oumarou2026}. At $\eta=0.99$ the exponent comes close to that of this floor, see Fig.~\ref{fig:shots}. These costs assume the ideal
+stopping point $D_\varepsilon$: at small weight the Ritz value first
+stays on a plateau at $E_1$, where a criterion based on its stability
+would stop, for OQSD as for any Krylov method.
+
+\subsection{OQSD versus real-time QKD}
+\label{sec:comparison}
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=\textwidth]{moments_threshold.pdf}
+    \caption{Real-time QKD from exact moments of $U$
+    ($\eta=0.9$) at fixed threshold $\delta$ (labels, every other
+    threshold of the set $10^{-4},10^{-6},\dots,10^{-20}$), compared with
+    OQSD, which has no threshold, as a function of the
+    ground-state weight $w_0$ of $\ket{\Phi_0(w_0)}$, without statistical
+    noise. Moments: smallest error over the dimensions
+    $D\in\{160,220,280,340\}$ (a) and $\{120,160,200,250\}$ (b), in
+    double precision for $\delta\geq10^{-8}$ and in extended precision
+    below. OQSD: smallest error over the number of iterations, in double precision.
+    Among the eigenvalues of the thresholded problem, those beyond the
+    middle of the empty arc are discarded.
+    Dashed: double-precision floor. Triangles: as in
+    Fig.~\ref{fig:w0}. (a) Hubbard chain, (b) $J_1$-$J_2$ model.}
+    \label{fig:threshold}
+\end{figure*}
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=\textwidth]{moments_shots_eta099.pdf}
+    \caption{Number of shots needed to reach an accuracy $\varepsilon$
+    (labels) as a function of the ground-state weight $w_0$, from
+    noiseless data at $\eta=0.99$: Eq.~\eqref{eq:shots} with
+    $\sigma=\varepsilon\tau/\Omega$ for OQSD, its
+    energy read with one node of the unitary truncation fixed at $z=-1$, see Appendix~\ref{app:eta_one}, and Eq.~\eqref{eq:shots_moments} with
+    $f=100$ for real-time QKD, $\delta^*$ being interpolated between
+    the nine thresholds $10^{-4},10^{-6},\dots,10^{-20}$ (double precision
+    down to $10^{-10}$, extended precision below, at
+    $w_0=10^{-4},10^{-6},\dots,10^{-20}$), with
+    $D\in\{280,385,490,595\}$ (a) and $\{160,215,270,340\}$ (b). Filled symbols: $\varepsilon=10^{-6}$, open symbols:
+    $\varepsilon=10^{-10}$. The curves of real-time QKD end at the
+    smallest weight that a threshold $\delta\geq10^{-20}$ resolves. Dashed: power-law fits
+    $N_{\mathrm{shots}}\propto w_0^{-p}$, for $w_0\leq10^{-3}$
+    (OQSD) and for the weights at which the threshold condition
+    sets $\sigma$ (real-time QKD). The exponents $p$ are given in the
+    panels for the two accuracies. Dotted: slope $w_0^{-2}$, which follows from
+    $\sigma\propto\varepsilon w_0$ (see text). Triangles: as in Fig.~\ref{fig:w0}.
+    (a) Hubbard chain, (b) $J_1$-$J_2$ model.}
+    \label{fig:shots}
+\end{figure*}
+
+
+Real-time QKD uses the same propagator as OQSD. It performs Krylov diagonalization from the moments
+$\mu_k=\braket{\Phi_0|U^k|\Phi_0}$, $k\leq D$, with the same propagator
+($\eta=0.9$, and $\eta=0.99$ for the number of shots) and window. The moments give the overlap matrix
+$S_{jk}=\mu_{k-j}$ of the states $U^k\ket{\Phi_0}$ and the matrix of $U$
+between them, $M_{jk}=\mu_{k-j+1}$. The eigenvalues of $S$ below a
+threshold $\delta$ are discarded~\cite{Epperly2022}, and the energy is
+read from the generalized eigenvalue problem $Mv=zSv$ as in
+Eq.~\eqref{eq:readout}. Larger time steps improve the conditioning of
+real-time QKD, and the aliasing of the energies that appears for
+$\eta>1$ can be undone classically~\cite{JainMaitra2026}. We keep $\eta<1$ for
+both methods.
+
+Without noise and without threshold, the two methods are the same
+calculation: the vectors $\ket{q_n}$, $n<D$, span the same space as the
+states $U^k\ket{\Phi_0}$, $k<D$, and the generalized eigenvalue problem
+is the diagonalization of the truncated matrix $h^{(D-1)}$ written in a
+non-orthogonal basis. They differ only in how the conditioning of this
+space is handled. OQSD orthonormalizes explicitly, one vector at a time,
+and never forms $S$. Real-time QKD must regularize $S$,
+whose condition number exceeds the inverse of any realistic precision
+on the moments well before convergence (Fig.~\ref{fig:conditioning}).
+The threshold is thus the one parameter that distinguishes the two
+methods, and we isolate its effect by comparing them without statistical
+noise: the moments are exact, and $\delta$ is varied from $10^{-4}$ to
+$10^{-20}$, the smallest thresholds being treated in extended-precision
+arithmetic so that rounding errors do not act as noise on the moments.
+The initial states are the $\ket{\Phi_0(w_0)}$ defined above, with $w_0$
+from $0.5$ to $10^{-20}$. We proceed in three steps: the error that a
+given threshold allows, the depth, and the number of shots that these
+noiseless data imply.
+
+\paragraph*{Error at fixed threshold.}
+At fixed threshold, the error of real-time QKD is set by the ratio
+$\delta/w_0$. Fig.~\ref{fig:threshold} shows its smallest error over
+dimensions up to several times the number of iterations of OQSD, as a function
+of $w_0$. It follows
+%
+\begin{equation}
+    |E-E_0|\simeq C\,\frac{\delta}{w_0}
+    \label{eq:threshold_law}
+\end{equation}
+%
+over the whole range and for all thresholds, with a prefactor $C\ll1$
+that depends on the model and on the threshold. The reason is that the ground state contributes to the overlap
+matrix $S$ a direction of eigenvalue of order $w_0D$: as $w_0$ decreases at fixed
+$\delta$, this direction is resolved less and less accurately. Once
+$w_0\lesssim10^{-3}\delta$ it falls below the threshold and is
+discarded, and the method returns the first excited level. This is the
+resolvability condition identified for Chebyshev-based Krylov
+diagonalization in Ref.~\cite{Park2026}: the ground-state signal in the
+moments must exceed the noise floor of the thresholded problem (plateaus of
+Fig.~\ref{fig:threshold}). The thresholded estimate is moreover not
+variational and oscillates with $D$. The threshold cannot be lowered
+below the precision at which the moments are known. Reaching
+$\varepsilon=10^{-6}$ at $w_0=10^{-10}$ already requires moments known
+to $10^{-13}$ or better, i.e.\ at least $10^{26}$ shots per moment. The
+classical diagonalization can be carried out in extended precision, as
+done here, but on a device coherent errors (Trotter bias,
+miscalibration), which do not average out with the number of shots, set
+a floor on $\delta$ long before, and hence, by
+Eq.~\eqref{eq:threshold_law}, a smallest weight of order
+$C\delta/\varepsilon$. OQSD has no threshold and no such floor: it
+reaches the double-precision floor at all weights down to $10^{-20}$,
+within a few hundred iterations. Since $w_0$ decreases exponentially with
+system size, this floor questions the scalability of real-time QKD.
+
+\begin{table}[t]
+\caption{Depth (largest number of calls to $U$ in one circuit) needed to
+reach $\varepsilon=10^{-6}$ without noise at $\eta=0.9$, for OQSD and for real-time
+QKD at three thresholds $\delta$, as a function of
+the ground-state weight $w_0$. For real-time QKD, whose error
+oscillates with $D$: first of three consecutive dimensions with an
+error below $\varepsilon$ (double precision, the column
+$\delta=10^{-14}$ was checked in extended precision). Dash: not reached
+within $D=400$ (Hubbard) or $260$ ($J_1$-$J_2$).}
+\label{tab:moments}
+\begin{ruledtabular}
+\begin{tabular}{llcccc}
+ & & & \multicolumn{3}{c}{moments, $\delta=$} \\
+ & $w_0$ & OQSD & $10^{-6}$ & $10^{-10}$ & $10^{-14}$ \\
+\hline
+Hubbard      & $6\times10^{-3}$    & 96  & 225 & 143 & 110 \\
+             & $7\times10^{-5}$    & 110 & 325 & 193 & 142 \\
+             & $10^{-8}$           & 140 & -- & 377 & 244 \\
+             & $1.5\times10^{-12}$ & 173 & -- & -- & -- \\
+$J_1$-$J_2$ & $6\times10^{-3}$    & 46  & 103 & 59  & 46  \\
+             & $7\times10^{-5}$    & 56  & 134 & 87  & 62  \\
+             & $10^{-8}$           & 71  & -- & 158 & 112 \\
+             & $1.5\times10^{-12}$ & 85  & -- & -- & -- \\
+\end{tabular}
+\end{ruledtabular}
+\end{table}
+
+\paragraph*{Depth.}
+Thresholding slows the convergence, and real-time QKD compensates by a
+larger dimension, i.e.\ deeper circuits (Table~\ref{tab:moments}). Close
+to the weight of the N\'eel state, it needs from about the depth of
+OQSD, at the smallest threshold,
+to more than twice that depth at the largest. The difference grows as
+$w_0$ decreases, and the larger thresholds no longer reach the target. Between the depth of OQSD and that of real-time QKD lies a band of
+depths where only OQSD converges, which widens as $w_0$ decreases.
+
+\paragraph*{From the threshold to a number of shots.}
+The data above are noiseless. To compare sampling costs, we apply to
+both methods the assumption of Eq.~\eqref{eq:shots}: a measured quantity
+known to a precision $\sigma$ costs $1/\sigma^2$ shots. For OQSD nothing
+changes: $\sigma=\varepsilon\tau/\Omega$ and the cost is
+that of Eq.~\eqref{eq:shots}, as supported at $\eta=0.9$ by the simulations with
+noise of Sec.~\ref{sec:recursion_alone}. For real-time QKD, the $D$ moments are measured to a
+precision $\sigma$ that must satisfy two conditions.
+
+(i) \emph{Accuracy.} As for OQSD, the noise must not exceed the
+target in energy units, $\sigma\leq\varepsilon\tau/\Omega$.
+
+(ii) \emph{Threshold.} The noise on $S$ must stay below the threshold,
+$\sigma\leq\delta/f$ with a safety factor $f$, or it produces spurious
+eigenvalues. The threshold itself must be small enough to reach
+$\varepsilon$ at the weight considered. We call
+$\delta^*(\varepsilon,w_0)$ the largest threshold that does, read from
+the data of Fig.~\ref{fig:threshold}. By Eq.~\eqref{eq:threshold_law},
+$\delta^*\simeq\varepsilon w_0/C$.
+
+The cost of real-time QKD is then
+%
+\begin{equation}
+    N_{\mathrm{shots}}^{\mathrm{mom}}=\frac{D}{\sigma^2},\qquad
+    \sigma=\min\!\Big(\frac{\varepsilon\tau}{\Omega},\frac{\delta^*}{f}\Big),
+    \label{eq:shots_moments}
+\end{equation}
+%
+with $D$ the dimension at which the threshold $\delta^*$ reaches
+$\varepsilon$. We take $f=100$, on the basis of simulations with
+Gaussian noise on the moments at large weight: with the common choice
+$f=10$, and still with $f=30$, a sizable fraction
+of the realizations fail, mostly at the largest dimensions, with an
+error far above the noise in energy units, whereas with $f=100$ none
+does. When condition (ii) sets $\sigma$,
+$N_{\mathrm{shots}}^{\mathrm{mom}}$ scales as $f^2$.
+
+\paragraph*{Number of shots.}
+Fig.~\ref{fig:shots} is drawn at $\eta=0.99$, which minimizes the
+number of shots of OQSD on the Hubbard chain, see
+Appendix~\ref{app:eta_one}. The energy of OQSD
+is read with one node of the unitary truncation fixed at $z=-1$, which
+never falls below $E_0$, so that the first depth below $\varepsilon$
+cannot be a crossing of $E_0$. Real-time QKD depends little on $\eta$:
+at large weight its cost is the same at $\eta=0.9$ and $0.99$. In this
+model real-time QKD is cheaper at almost all weights where it converges,
+and the two conditions give two regimes.
+
+At large weight, condition (i) sets $\sigma$: the threshold that
+reaches $\varepsilon$ is above the statistical precision that the
+accuracy requires anyway, so thresholding costs nothing and
+$N_{\mathrm{shots}}^{\mathrm{mom}}$ does not depend on $w_0$ (plateaus
+of the real-time QKD curves in Fig.~\ref{fig:shots}). In this regime
+real-time QKD needs many orders of magnitude fewer shots than OQSD. The two approaches use the same Krylov space and pay its
+conditioning in different ways. By Eq.~\eqref{eq:kappa_lambda},
+resolving the whole space of dimension $D_\varepsilon$ costs of order
+$\kappa(S_{D_\varepsilon})$ repetitions per unit precision, whether it
+is paid as the post-selection overhead $\Lambda_n^2$ or by resolving the
+smallest eigenvalue of $S$. The thresholded method does not need the
+whole space: it discards the ill-conditioned directions, which
+contribute little to the ground-state energy, and compensates the slower
+convergence by a larger dimension. OQSD cannot, because the
+$n$-th vector is prepared with its full normalization $\Lambda_n$,
+however small its contribution to the energy.
+
+At small $w_0$, condition (ii) takes over: the threshold must follow
+$w_0$, hence $\sigma\propto\varepsilon w_0$ and
+$N_{\mathrm{shots}}^{\mathrm{mom}}\propto\varepsilon^{-2}w_0^{-2}$. The
+error bound of Ref.~\cite{Kirby2024}, linear in the noise with a
+prefactor $w_0^{-1}$, gives the same scaling. The fitted exponents $p$ of
+$N_{\mathrm{shots}}\propto w_0^{-p}$ (Fig.~\ref{fig:shots}) are close
+to $2$. For OQSD, $p$ is close to one: the number of shots grows as the
+floor $1/(\sigma^2w_0)$ of Eq.~\eqref{eq:christoffel}, the same
+dependence on $w_0$ as QPE, although it remains many orders of magnitude
+above this floor. The value $p=0.98$ obtained on the $J_1$-$J_2$ model
+at $\varepsilon=10^{-10}$ does not contradict Eq.~\eqref{eq:christoffel},
+which bounds the number of shots itself and imposes $p\geq1$ only
+asymptotically. OQSD tolerates a noise independent of $w_0$, and its
+exponents are smaller than those of real-time QKD by about one, so that the difference between the
+two methods decreases with $w_0$. At $\varepsilon=10^{-6}$ the two costs
+become comparable at the smallest weight that a threshold
+$\delta\geq10^{-20}$ still resolves (end of the curves in
+Fig.~\ref{fig:shots}).
+
+\section{Discussion and conclusion}
+\label{sec:discussion}
+
+\begin{table*}[t]
+\caption{Comparison of the three methods on our benchmarks, without
+hardware noise. $\varepsilon$: target accuracy on the energy,
+$\gamma$: exponent of $N_{\mathrm{shots}}\propto\varepsilon^{-\gamma}$,
+$\nu$ and $r_c$: growth rate of $\Lambda_n$ and convergence rate,
+$\delta$: threshold of real-time QKD.}
+\label{tab:summary}
+\begin{ruledtabular}
+\begin{tabular}{p{3.6cm}p{4.2cm}p{4.2cm}p{4.6cm}}
+ & OQKD & OQSD & real-time QKD \\
+\hline
+Access to $H$ & block encoding (walk) & controlled propagator & controlled
+propagator \\
+Measured per iteration & $\braket{\widetilde H}_n$, $\braket{\widetilde H^2}_n$ on $\ket{q_n}$ & $m_n$ on $\ket{q_n}$ & moments $\mu_k$ on $\ket{\Phi_0}$ \\
+Regularization & none & none & threshold $\delta$ \\
+Iterations (depth) for $\varepsilon$ & smallest & up to about twice OQKD &
+from OQSD to more than twice OQSD \\
+Shots versus $\varepsilon$ & $\varepsilon^{-\gamma}$, $\gamma>2$ &
+$\varepsilon^{-\gamma}$, $\gamma\simeq2+2\nu/r_c$, comparable to OQKD for $\eta\gtrsim0.9$ &
+$\varepsilon^{-2}$ at large $w_0$, $\varepsilon^{-2}w_0^{-2}$ at small $w_0$ \\
+Shots relative to OQSD & comparable for $\eta\gtrsim0.9$ & reference &
+many orders of magnitude fewer at large $w_0$, comparable at the smallest
+$w_0$ resolved by $\delta$ \\
+Shots versus $w_0$ & power law & $w_0^{-2s}$, $s\simeq\nu/r_c$ ($\eta=0.9$), close to $w_0^{-1}$ at $\eta=0.99$ &
+independent of $w_0$ at large $w_0$, then $\propto w_0^{-2}$ \\
+Noise on the energy & plateau ten to twenty times below the noise &
+plateau at the noise & moments known to a precision $\propto w_0$ \\
+Smallest weight & no threshold floor & no floor (tested to $10^{-20}$) &
+$w_0\gtrsim10^{-3}\delta$ \\
+\end{tabular}
+\end{ruledtabular}
+\end{table*}
+
+Table~\ref{tab:summary} summarizes the three methods. OQSD runs the
+orthogonal Lanczos construction of OQKD with the propagator as the only
+quantum operation, through the Szeg\H{o} recursion for orthogonal
+polynomials on the unit circle: the $n$-th Krylov vector is a polynomial
+of degree $n$ in $U$, prepared by GQSP, and one complex expectation value
+per iteration fixes the next one. 
+QPE can be related
+to an OQSD recursion evaluated as if the time-evolved
+states were orthonormal, and its outcome probabilities depend on the
+same spectral moments as the Szeg\H{o} recursion
+(Sec.~\ref{sec:qpe}),
+while
+the two methods
+exhibit different
+depth versus sampling trade-offs.
+Heisenberg-limited early fault-tolerant algorithms~\cite{Lin2022,Ding2023}
+reach a total evolution time $\propto\varepsilon^{-1}$ with depths that
+grow as an inverse power of $\varepsilon$. OQKD and OQSD occupy the
+opposite corner, with a depth that grows only as $\log(1/\varepsilon)$
+and a number of shots $\propto\varepsilon^{-\gamma}$, $\gamma>2$
+(Fig.~\ref{fig:gamma}). For OQSD, $\gamma$ decreases as the filling fraction $\eta$
+increases, up to $\eta\approx0.95$ on the $J_1$-$J_2$ model, and becomes
+comparable to that of OQKD for $\eta\gtrsim0.9$.
+Real-time QKD lies in between, and its comparison
+with statistical phase estimation is given in Ref.~\cite{Oumarou2026}.
+
+\paragraph*{When to prefer OQSD.}
+Compared with OQKD, OQSD needs up to about twice as many iterations but,
+at $\eta\gtrsim0.9$, a comparable or smaller number of shots in the
+noiseless cost model, and OQKD tolerates more statistical noise. OQKD is
+therefore preferable when a block encoding with a normalization close to
+the spectral width is available, and OQSD when only time evolution is
+available. In both cases a small weight is paid through a normalization
+that grows as a power of $w_0^{-1}$, and the bound~\eqref{eq:christoffel}
+keeps the sampling cost above $w_0^{-1}$, that of QPE. The same
+comparison holds between OQKD and thresholded Krylov diagonalization from
+Chebyshev moments of the walk~\cite{Kirby2023}.
+These comparisons count calls, and a call to $U$ and a call to the walk
+of OQKD do not cost the same, see Appendix~\ref{app:cost}. OQSD and
+real-time QKD call the same $U$, so their comparison in calls is also a
+comparison in gates.
+
+Compared with real-time QKD, which uses the same propagator, the two
+methods are the same calculation without noise and without threshold:
+the coefficients $a_n$ are functions of the moments $\mu_k$ alone, through
+the Levinson algorithm~\cite{Levinson1946,Simon2005}, which is
+essentially the quantum Szeg\H{o} quadrature construction~\cite{Kirby2025}.
+Explicit orthonormalization pays for the whole conditioning of the
+Krylov basis, whereas thresholding pays only for the directions it keeps.
+With free circuit depth and a threshold that can follow $w_0$, real-time
+QKD therefore obtains the energy with far fewer shots. The two methods
+are thus complementary, and OQSD is the method of choice in two
+situations. (i) \emph{Limited depth.} Below the
+smallest depth of real-time QKD, only OQSD reaches the target, and this
+band widens as $w_0$ decreases (Table~\ref{tab:moments}). In early
+fault-tolerant devices the depth of a circuit, rather than the number of
+its repetitions, is often the binding constraint~\cite{Lin2022,Ding2023}.
+Both methods count calls to controlled-$U$. A controlled call costs about
+as much as an evolution of duration $\tau/2$, see Appendix~\ref{app:gqsp},
+and for some Hamiltonians a
+symmetry removes the control qubit of real-time
+QKD~\cite{Mariella2026,Cobos2026,Byrne2025}, but neither changes the
+difference in depth (our benchmarks, as set up here, do not have this
+symmetry). Hardware noise does not reverse the ranking
+either: with an error rate $p_{\mathrm{err}}$ per call to $U$, the
+$\Delta D$ additional calls of real-time QKD cost it a factor of about
+$e^{2p_{\mathrm{err}}\Delta D}$ in shots, and cancelling an advantage of
+ten orders of magnitude with $\Delta D\approx100$ would require
+$p_{\mathrm{err}}\approx0.1$, a regime in which neither method works.
+(ii) \emph{Small ground-state weight.} Real-time QKD works only as long as
+$w_0\gtrsim10^{-3}\delta$, and its threshold must stay above the
+precision at which the moments are known, set by the number of shots or
+by coherent errors. Since $w_0$ decreases exponentially with system size
+for simple reference states, this is the generic situation for large
+systems. Data-driven rules choose the threshold from the measured data
+themselves~\cite{Cobos2026,Jain2026}, but cannot lower it below the
+noise. OQSD has no threshold and therefore no such floor, and its
+sampling cost grows more slowly with $w_0^{-1}$, with an exponent close to that of the floor
+at $\eta=0.99$. Its exponent in $\varepsilon^{-1}$,
+$\gamma\simeq2+2\nu/r_c$, grows as the gap closes, and a filling
+fraction close to one, which lowers $\nu$ faster than $r_c$
+(Sec.~\ref{sec:recursion_alone}), limits this growth.
+
+\paragraph*{State preparation.}
+The most direct use of OQSD is the preparation of the initial state of
+QPE (Sec.~\ref{sec:prep}): a few iterations reduce the total time of QPE
+by a factor of about ten to a few hundred on our benchmarks, without
+prior knowledge of the ground-state energy or of the gap. The polynomial
+used for this preparation is a classical choice, independent of the
+method that measured the data, since the moments $\mu_k$ and the
+coefficients $a_n$ determine each other. We measure its quality by the
+efficiency $G=F/(w_0\Lambda_r^2)=|r(z_0)|^2/\Lambda_r^2\leq1$, the ratio of
+the probability that one attempt yields the ground state to its largest
+possible value $w_0$, Eq.~\eqref{eq:fidelity_bound}. From the N\'eel
+state, the Ritz vector without threshold, identical for OQSD and
+real-time QKD at equal dimension, has $\Lambda_r^2$ growing exponentially
+with the dimension, and $G$ is many orders of magnitude below one at the
+dimension that reaches $\varepsilon=10^{-6}$. The thresholded Ritz
+vector, which can also be computed from the coefficients of OQSD, keeps
+$G$ of order $0.05$ or above at $\delta=10^{-4}$, with an infidelity
+limited by the threshold, in agreement with Refs.~\cite{Lee2026,Park2026}.
+In the hybrid scheme of Sec.~\ref{sec:prep} the preparation attempts are
+a small part of the cost, so Fig.~\ref{fig:hybrid} depends little on
+this choice. What OQSD cannot avoid is the cost of the measurements:
+each coefficient $a_n$ requires the vector $\ket{q_n}$ itself, with its
+full normalization $\Lambda_n$.
+
+\paragraph*{Outlook.}
+OQSD thus provides orthonormal Krylov vectors and the ground-state
+energy with the propagator as the only quantum operation, without
+threshold, down to very small ground-state weights, and a low-cost
+preparation of the initial state of QPE. Its sampling cost is set by the
+ratio $\nu/r_c$, and how this ratio grows with system size is the main
+open question. Others are the effect of coherent errors, a stopping
+criterion that remains reliable at small weight, and a comparison in
+gates.
+
+\begin{acknowledgments}
+This work was supported in part by the Maison du Quantique de
+Nouvelle-Aquitaine ``HybQuant'', as part of the HQI initiative and France 2030, under the French National Research Agency (ANR) grant ANR-22-PNCQ-0002 and the PEPR Quantique under Grant No. ANR-23-PETQ-0006.
+
+Claude (Anthropic; Opus~5.5 and Fable~5.2) was used to assist with code development, numerical and algebraic checks, figure preparation, literature review, and the drafting and editing of the manuscript. All AI-assisted material was reviewed and revised by the authors.
+\end{acknowledgments}
+
+\section*{Data availability}
+{\raggedright
+The code and the numerical data that support the findings of this
+article are openly available at
+\url{https://github.com/DrAlex26/orthogonal-quantum-szego-diagonalization}.
+\par}
+
+\appendix
+%=====================================================================
+\section{GQSP}
+\label{app:gqsp}
+%=====================================================================
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\columnwidth]{fig_gqsp.pdf}
+    \caption{Preparation of the Krylov vector
+    $\ket{q_n}=Q_n(U)\ket{\Phi_0}$ by GQSP. The $R_k$ are single-qubit
+    rotations computed from the coefficients of $Q_n$.}
+    \label{fig:circuits}
+\end{figure}
+
+\emph{The circuit.} GQSP~\cite{Motlagh2024} prepares $G(U)\ket{\Phi_0}$,
+for a polynomial $G$ of degree $d$, with a single ancilla. The circuit,
+see Fig.~\ref{fig:circuits}, alternates single-qubit rotations
+$R_0,\dots,R_d$ on the ancilla with the controlled propagator
+$A=\ket0\!\bra0\otimes U+\ket1\!\bra1\otimes1$:
+%
+\begin{equation}
+    R_d\,A\,R_{d-1}\,A\cdots A\,R_0 .
+\end{equation}
+%
+To see what it does, take an eigenstate of $U$ with eigenvalue $z$. On
+it, $A$ acts on the ancilla only, as the $2\times2$ matrix
+$\mathrm{diag}(z,1)$. The circuit is then a product of $2\times2$
+matrices whose entries are polynomials in $z$ of degree at most $d$, and
+it maps the ancilla state $\ket0$ to $G(z)\ket0+\widetilde G(z)\ket1$, with
+$|G(z)|^2+|\widetilde G(z)|^2=1$ on the unit circle since the circuit is unitary.
+Post-selecting the ancilla on $\ket0$ therefore applies $G(U)$ to the
+system, with success probability $\|G(U)\ket{\Phi_0}\|^2$.
+
+\emph{The angles.} Conversely, any polynomial of degree $d$ with
+$|G|\leq1$ on the circle can be implemented~\cite{Motlagh2024,Sunderhauf2023}.
+One first computes a complementary polynomial $\widetilde G$ with
+$|\widetilde G|^2=1-|G|^2$ on the circle, then the rotations one at a time,
+starting from $R_d$, each step lowering the degree by one. To prepare
+$Q(U)\ket{\Phi_0}$ with $Q(z)=\sum_kc_kz^k$, one takes
+$G=Q/\Lambda$, which requires $\Lambda\geq\max_{|z|=1}|Q(z)|$. The
+success probability is $\|Q(U)\ket{\Phi_0}\|^2/\Lambda^2$. The choice
+$\Lambda=\sum_k|c_k|$ of the main text satisfies this condition,
+since $|Q(z)|\leq\sum_k|c_k|$ on the circle. On our benchmarks,
+replacing it by the smallest allowed value, $\max_{|z|=1}|Q|$, changes
+the total number of shots by less than a factor of two.
+
+\emph{Controlled propagator from a time evolution.} The controlled-$U$
+gate $A$ can be replaced by $e^{-iZ\otimes\widetilde H\tau/2}$, an
+evolution of duration $\tau/2$ whose sign is set by the ancilla. Indeed
+$e^{-iZ\otimes\widetilde H\tau/2}=(1\otimes U^{-1/2})A$, and $U^{-1/2}$
+commutes with $A$ and with the rotations, so the circuit applies
+$U^{-d/2}G(U)$ instead of $G(U)$. The extra factor multiplies each
+eigencomponent by a phase: it changes neither the weights on the
+eigenstates nor the expectation value of $U$, hence not the measured
+$m_n$.
+
+\emph{Check.} We simulated the circuit for a Krylov vector $\ket{q_n}$ of
+an 8-site Hubbard chain: the post-selected state is
+$Q_n(U)\ket{\Phi_0}/\Lambda_n$, the success probability is
+$\Lambda_n^{-2}$, and the Hadamard test on this state returns the $m_n$
+of Eq.~\eqref{eq:diag}.
+
+\emph{Alternative: a linear combination of propagators.} Since
+$\ket{q_n}=\sum_{k\leq n}c_{nk}U^k\ket{\Phi_0}$ is a sum of propagators, it can
+also be prepared as a linear combination of unitaries
+(LCU)~\cite{Childs2017}. An index register is prepared in
+$\sum_{k\leq n}(|c_{nk}|/\Lambda_n)^{1/2}\ket{k}$, the phases of the $c_{nk}$ are
+applied on it, and $U^k$ is applied controlled on the index $k$. After
+the inverse preparation, post-selecting the index register on $\ket0$
+leaves $Q_n(U)\ket{\Phi_0}/\Lambda_n$ with $\Lambda_n=\sum_{k\leq n}|c_{nk}|$,
+the normalization used in the main text. Applying $U^{2^j}$ controlled
+on the $j$-th index qubit costs between $n$ and $2n$ controlled-$U$.
+LCU needs $\lceil\log_2(n+1)\rceil$ ancillas instead of one, but no
+complementary polynomial: its angles follow directly from the $c_{nk}$.
+
+
+%=====================================================================
+\section{Proof of Eq.~(\ref{eq:kappa_lambda})}
+\label{app:kappa}
+%=====================================================================
+
+The idea is the following: to build orthonormal vectors from a nearly
+degenerate basis, large coefficients with compensating signs are
+needed. The proof makes this quantitative in four steps.
+
+\emph{Step 1: notation.} Let $B_n$ and $V_n$ be the matrices whose
+columns are the basis vectors $\ket{b_0},\dots,\ket{b_n}$ and the
+orthonormal vectors $\ket{q_0},\dots,\ket{q_n}$, and let $C_n$ be
+the $(n+1)\times(n+1)$ lower-triangular matrix whose row $k$ contains
+the coefficients $c_{kj}$, $j\leq k$, of
+$\ket{q_k}=\sum_{j\leq k}c_{kj}\ket{b_j}$. For the time-evolved basis, row
+$k$ is the list of coefficients of the polynomial
+$Q_k(z)=\sum_{j\leq k}c_{kj}z^j$ of Sec.~\ref{sec:unitary}. For the
+Chebyshev basis, it is the list of the coefficients of the Lanczos polynomial of
+degree $k$ on the $T_j$. In both cases $\Lambda_k$ is the sum of the
+moduli of the entries of row $k$. We assume $\|b_j\|\leq1$ and
+$\|b_0\|=1$, which holds for the three bases of
+Fig.~\ref{fig:conditioning}.
+
+\emph{Step 2: the overlap matrix in terms of $C_n$.} The definition of
+the $\ket{q_k}$ reads $V_n=B_nC_n^T$, and their orthonormality
+$V_n^\dagger V_n=1$ gives
+$\overline{C_n}\,B_n^\dagger B_n\,C_n^T=1$, i.e.
+%
+\begin{equation}
+    S_n=B_n^\dagger B_n=\big(C_n^T\,\overline{C_n}\big)^{-1}.
+\end{equation}
+%
+The eigenvalues of $C_n^T\overline{C_n}$ are the squared singular values
+of $C_n$, so the smallest eigenvalue of $S_n$ is $1/s_{\max}^2$, with
+$s_{\max}$ the largest singular value of $C_n$, and the condition number
+$\kappa(S_n)=\lambda_{\max}(S_n)/\lambda_{\min}(S_n)$ becomes
+%
+\begin{equation}
+    \kappa(S_n)=\lambda_{\max}(S_n)\,s_{\max}^2 .
+\end{equation}
+%
+It remains to bound the two factors.
+
+\emph{Step 3: the largest eigenvalue of $S_n$.} This factor is harmless.
+It is at least the
+diagonal element $\braket{b_0|b_0}=1$ and at most the trace
+$\sum_{j\leq n}\|b_j\|^2\leq n+1$:
+$1\leq\lambda_{\max}(S_n)\leq n+1$.
+
+\emph{Step 4: the largest singular value of $C_n$.} This factor carries
+the ill-conditioning. It is at least the
+Euclidean norm of any row of $C_n$ and at most its Frobenius norm, the
+square root of the sum of the squared Euclidean norms of the rows. Row
+$k$ has at most $n+1$ entries and the sum of their moduli is
+$\Lambda_k$, so its squared Euclidean norm lies between
+$\Lambda_k^2/(n+1)$ (Cauchy-Schwarz) and $\Lambda_k^2$. Hence
+$\max_{k\leq n}\Lambda_k^2/(n+1)\leq s_{\max}^2\leq\sum_{k\leq n}\Lambda_k^2$.
+
+\emph{Conclusion.} Multiplying the lower bounds of steps 3 and 4, and
+their upper bounds, gives Eq.~\eqref{eq:kappa_lambda}.
+
+Fig.~\ref{fig:conditioning} shows
+$\kappa(S_n)$ for the three bases on our benchmarks. The monomial basis
+and the time-evolved basis at $\eta=0.5$ exceed the inverse machine
+precision within a few tens of iterations, and on both benchmarks
+$\kappa(S_n)/\Lambda_n^2$ stays of order one.
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=0.48\textwidth]{condition_numbers.pdf}\hfill
+    \includegraphics[width=0.48\textwidth]{condition_numbers_j1j2.pdf}
+    \caption{Condition number of the overlap matrix of non-orthogonal Krylov
+    bases on the Hubbard chain (left) and on the $J_1$-$J_2$ model
+    (right), Sec.~\ref{sec:numerics}: normalized
+    monomials $\widetilde H^k\ket{\Phi_0}$, Chebyshev vectors
+    $T_k(\widetilde H)\ket{\Phi_0}$, and time-evolved states
+    $U^k\ket{\Phi_0}$ for $\eta=0.5$ and $0.9$. Curves are cut at the
+    inverse machine precision.}
+    \label{fig:conditioning}
+\end{figure*}
+
+\section{Cost of one circuit}
+\label{app:cost}
+
+The depths of Sec.~\ref{sec:numerics} count calls to the Hamiltonian access: walk
+operators of $\widetilde H$ for OQKD, propagators $U$ for the
+recursion. Their cost in gates depends on how $H$ is given. We take a
+decomposition into $N_{\mathrm P}$ Pauli strings with 1-norm $\lambda$
+and compare two constructions, summarized in
+Table~\ref{tab:circuitcost}.
+
+\emph{From a block encoding.} The Pauli walk block-encodes $H/\lambda$
+with $\mathcal O(N_{\mathrm P})$ T gates~\cite{Babbush2018}. OQKD needs a
+walk of $\widetilde H=(H-c)/\Omega$, i.e.\ a normalization $\Omega$
+instead of $\lambda$. Since $\Omega<\lambda$ in general, this requires
+uniform spectral amplification, at a cost of about $\lambda/\Omega$
+Pauli walks per call~\cite{Low2017}. The propagator
+$U=e^{-i\tau\widetilde H}$ is an evolution under $H$ for a time
+$\tau/\Omega$, which costs about $\tau\lambda/\Omega+\mathcal
+O(\log1/\varepsilon)$ Pauli walks~\cite{Low2019,Berry2024}. The first
+term is the largest phase, $\tau\lambda/\Omega$, that $U$ takes on the
+spectrum of $H/\lambda$. The second is the number of additional terms
+needed for an accuracy $\varepsilon$: the expansion coefficients, Bessel
+functions $J_k(\tau\lambda/\Omega)$, decay faster than exponentially
+beyond $k\simeq\tau\lambda/\Omega$. Per call, OQSD thus costs a
+factor $\tau=\eta\pi$ more than OQKD, and it also needs more calls
+(Sec.~\ref{sec:recursion_alone}).
+
+\emph{From product formulas.} The propagator can also be built from $r$
+product-formula steps, each made of $N_{\mathrm P}$ Pauli rotations,
+with $r$ set by the Trotter error at the target
+accuracy~\cite{Childs2021}. This construction needs no block encoding
+and does not depend on $\lambda$. It is not available to OQKD, which
+needs the walk operator itself. Spectral amplification of Hamiltonians written as sums
+of squares~\cite{Low2025} lowers the cost of block encodings, and of
+propagators built from them, but not of product formulas.
+
+\begin{table}[!hb]
+\caption{Cost of the deepest circuit as a function of the depth $D$, up
+to constant and logarithmic factors. Columns: calls to the Hamiltonian access (walk or $U$), number of
+Pauli walks (each $\propto N_{\mathrm P}$ T gates), number of
+product-formula steps (each $N_{\mathrm P}$ rotations).}
+\label{tab:circuitcost}
+\begin{ruledtabular}
+\begin{tabular}{llll}
+ & calls & Pauli walks & Trotter steps \\
+\hline
+OQKD          & $D$ walks          & $D\,\lambda/\Omega$       & -- \\
+OQSD & $D$ $U$'s        & $D\,\tau\lambda/\Omega$   & $D\,r$ \\
+\end{tabular}
+\end{ruledtabular}
+\end{table}
+
+%=====================================================================
+\section{Estimating the spectral window}
+\label{app:window}
+%=====================================================================
+
+\emph{First run.} Without any knowledge of the spectrum, the Pauli
+decomposition gives a safe window: centered on the coefficient of the
+identity, with the 1-norm $\lambda$ as half-width. We run OQSD
+with this window and a nominal filling $\eta=0.95$. Since $\lambda$ is
+larger than $\Omega_s$, the spectrum occupies only the fraction
+$\eta\Omega_s/\lambda$ of the circle, about one half on the Hubbard
+chain and one quarter on the $J_1$-$J_2$ model. After $n$ iterations, the
+Ritz values of smallest and largest argument give estimates
+$E_0^{(n)}$ and $E_{\max}^{(n)}$ of the two edges of the spectrum, and
+$W_n=E_{\max}^{(n)}-E_0^{(n)}$ estimates its width $W=2\Omega_s$.
+
+\emph{Convergence of the edges.} Fig.~\ref{fig:window} shows the
+relative error $(W-W_n)/W$. On both benchmarks the estimates approach
+the edges monotonically and from inside, so that $W_n<W$ at every iteration.
+A window of half-width $W_n/2$, used with a nominal filling $\eta$,
+still contains the spectrum as long as this error is below $1-\eta$
+(dashed lines). For $\eta=0.99$ this takes fewer than twenty iterations on
+both benchmarks. The upper edge converges more slowly on the Hubbard
+chain, where the top of the spectrum is dense, than on the
+$J_1$-$J_2$ model, where it is an isolated level.
+
+\emph{Safety margin.} Since $W$ is unknown, the estimated window must
+be enlarged. A simple rule moves each edge outwards by three times its
+change over the last three iterations. On both benchmarks, the resulting
+window contains the spectrum at every iteration beyond the first few, and is
+at most $1\%$ too wide after about twenty iterations.
+
+\emph{Cost.} The cost of this first run comes mostly from its last
+iterations, where $\Lambda_n$ grows quickly because the effective filling is
+small. In the cost model of Eq.~\eqref{eq:shots}, with the edges
+resolved to $1\%$ of $\Omega_s$, it stays below the cost of the main
+run at $\varepsilon=10^{-6}$ on the Hubbard chain, but exceeds it
+on the $J_1$-$J_2$ model, where the effective filling is smallest. We
+have not optimized this preliminary phase. For instance, restarting it
+once with a provisional window would raise the effective filling.
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=\textwidth]{window_estimation.pdf}
+    \caption{Estimation of the spectral width from OQSD run with
+    the Pauli window (nominal $\eta=0.95$), without noise: relative error
+    $(W-W_n)/W$ of the width $W_n$ between the Ritz values of largest and
+    smallest argument after $n$ iterations. Dashed: $1-\eta$ for $\eta=0.95$
+    and $0.99$, the largest relative error that leaves the spectrum
+    inside the arc. (a) Hubbard chain, (b) $J_1$-$J_2$ model.}
+    \label{fig:window}
+\end{figure*}
+
+%=====================================================================
+\section{Filling fraction close to one}
+\label{app:eta_one}
+%=====================================================================
+
+\begin{figure*}[t]
+    \centering
+        \includegraphics[width=\textwidth]{readout_eta099.pdf}
+        \caption{Readout at $\eta=0.99$, without noise, with the window of
+    Sec.~\ref{sec:numerics}. Solid: Ritz values of the
+    truncated matrix, Eq.~\eqref{eq:readout}. Dashed: unitary truncation
+    with one node fixed at $z=-1$, which is discarded. Open circles:
+    iterations where $E_n<E_0$. (a) Hubbard chain, (b) $J_1$-$J_2$ model.}
+    \label{fig:eta_readout}
+\end{figure*}
+
+\emph{Convergence.} We follow OQSD at $\eta=0.95$ and $0.99$,
+with the window of Sec.~\ref{sec:numerics}. On the Hubbard chain,
+$\eta=0.99$ needs more iterations than $\eta=0.95$ but, in the cost model of
+Eq.~\eqref{eq:shots}, several orders of magnitude fewer shots at
+$\varepsilon=10^{-6}$. On the $J_1$-$J_2$ model, the number of shots no
+longer decreases beyond $\eta=0.95$. At $\eta=0.99$, however, the
+readout of Eq.~\eqref{eq:readout} is no longer monotonic, and some
+readouts fall below $E_0$ (solid lines in Fig.~\ref{fig:eta_readout}).
+
+\emph{Why readouts fall below $E_0$.} A Ritz value $z_j^{(n)}$ of the truncated
+matrix $h^{(n)}$ is not an eigenvalue of $U$ but an average of them: with
+$\ket{v}$ the normalized Ritz vector and $p_\ell\geq0$ its weights on the
+eigenstates, $z_j^{(n)}=\braket{v|U|v}=\sum_\ell p_\ell z_\ell$ is a point inside
+the disk. When the spectrum occupies less than half of the circle
+($\eta<1/2$), the argument of such an average stays between the extreme
+eigenphases, and the readout cannot go below $E_0$. For $\eta>1/2$ it
+can: the ground state, close to the phase $\tau$, and the top of the
+spectrum, close to $-\tau$, are neighbors across the short empty arc
+around $-1$. A small weight of the top states in $\ket{v}$ then moves
+$\arg z_j^{(n)}$ beyond the phase of the ground state, and
+Eq.~\eqref{eq:readout} returns an energy below $E_0$, by at most half
+the empty arc, $\Omega(1-\eta)/\eta$ in energy units. Discarding the
+Ritz values whose modulus is well below one does not help: the chord between the two ends
+of the arc lies at a distance $|\cos\tau|$ from the origin, close to
+one.
+
+\emph{Unitary truncation with a node in the empty arc.} The unitary
+truncation of Sec.~\ref{sec:unitary} replaces the last coefficient $a_n$
+by a number $\beta$ of unit modulus. Its eigenvalues are then on the
+circle, and at most one of them lies in any arc that contains no
+eigenvalue of $U$~\cite{Jones1989,Simon2007}. We choose $\beta$ so that
+one eigenvalue is $z=-1$, the middle of the empty arc. Since $\beta$
+enters only the last column of the truncated matrix,
+$h^{(n)}_\beta=B-\bar\beta\,c\,e_n^{\mathsf T}$, with $B$ equal to
+$h^{(n)}$ with its last column set to zero and
+$c_j=a_{j-1}\prod_{m=j}^{n-1}\rho_m$ from Eq.~\eqref{eq:hessenberg},
+the condition $\det(h^{(n)}_\beta+1)=0$ gives
+$\bar\beta=1/[e_n^{\mathsf T}(B+1)^{-1}c]$. The property $|\beta|=1$ follows from
+$|Q_n^*|=|Q_n|$ on the circle, and numerically holds to machine
+precision. The node at $-1$ is discarded, and the energy is read from
+the node of largest argument among the others. As long as the window
+contains the spectrum, the empty arc contains $-1$ and therefore no
+other node, so that this readout satisfies $E_n\geq E_0$ at every iteration.
+It needs only the measured coefficients. Fig.~\ref{fig:eta_readout}
+compares the two readouts: with the node fixed at $-1$, $E_n$
+decreases at every iteration on both benchmarks and never goes below $E_0$,
+at the price of a depth larger by about ten percent at
+$\varepsilon=10^{-6}$, i.e.\ one to two orders of magnitude in shots. On the Hubbard chain, $\eta=0.99$ keeps its
+advantage over $\eta=0.95$ with either readout. The same choice makes the edge estimates of
+Appendix~\ref{app:window} safe for any filling. We have not tested this
+readout with statistical noise, for which the bound $E_n\geq E_0$ holds
+for the spectral measure defined by the measured coefficients rather
+than for the true one.
+
+\clearpage
+\onecolumngrid
+
+\section{Additional figures}
+\label{app:figs}
+
+Figs.~\ref{fig:gamma}, \ref{fig:noise} and \ref{fig:w0} support
+Sec.~\ref{sec:recursion_alone}: the exponent $\gamma$ as a function of
+the filling fraction, the effect of statistical noise on the two
+recursions, and the normalization at convergence as a function of the
+initial weight.
+
+\begin{figure}[h!]
+    \centering
+    \includegraphics[width=0.45\textwidth]{gamma_vs_eta.pdf}
+    \caption{Exponent $\gamma$ of $N_{\mathrm{shots}}\propto
+    \varepsilon^{-\gamma}$, fitted for
+    $10^{-9}\leq\varepsilon\leq10^{-3}$, as a function of the filling
+    $\eta$, on both benchmarks. Dashed: OQKD on the same model.}
+    \label{fig:gamma}
+\end{figure}
+
+\begin{figure*}[h!]
+    \centering
+    \includegraphics[width=\textwidth]{noise.pdf}\\[2pt]
+    \includegraphics[width=\textwidth]{noise_j1j2.pdf}
+    \caption{Effect of statistical noise of standard deviation $\sigma$ on
+    the measured quantities (median over $32$ noise realizations, shaded:
+    interquartile range), on the Hubbard chain (top) and on the
+    $J_1$-$J_2$ model (bottom). (a) OQKD, (b) OQSD
+    ($\eta=0.9$). (c) Accuracy attained at the depth marked by the
+    dotted line in (a) and (b), as a function of the noise in
+    energy units, $\delta E_\sigma=\Omega\sigma$ (OQKD) or $\Omega\sigma/\tau$
+    (OQSD). Dashed: accuracy equal to the noise.}
+    \label{fig:noise}
+\end{figure*}
+
+\begin{figure*}[h!]
+    \centering
+    \includegraphics[width=\textwidth]{lambda_vs_w0.pdf}
+    \caption{Normalization $\Lambda_{D_\varepsilon}$ at the depth that
+    reaches $\varepsilon=10^{-6}$, as a function of the ground-state
+    weight $w_0$ of the initial state $\ket{\Phi_0(w_0)}$, for OQKD and
+    OQSD ($\eta=0.9$), without noise. (a) Hubbard chain,
+    (b) $J_1$-$J_2$ model. Dashed: power-law fits for $w_0\leq0.03$.
+    Triangles on the top axis: weight of the N\'eel state and mean weight
+    $1/\dim$ of a random state of the same symmetry sector.}
+    \label{fig:w0}
+\end{figure*}
+
+\clearpage
+\twocolumngrid
+%=====================================================================
+\bibliography{unitary_lanczos_refs}
+
+\end{document}
